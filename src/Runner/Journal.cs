@@ -3,10 +3,10 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
-internal enum EntryKind { Process, Link, Park }
+internal enum EntryKind { Process, Link, Park, FileBackup }
 
-/// <param name="Path">Process: executable. Link: the link. Park: where the folder was moved to.</param>
-/// <param name="Target">Link: what it points at. Park: the folder's original location.</param>
+/// <param name="Path">Process: executable. Link: the link. Park: where the folder was moved to. FileBackup: the copy.</param>
+/// <param name="Target">Link: what it points at. Park: the folder's original location. FileBackup: the file copied.</param>
 internal sealed record JournalEntry(EntryKind Kind, string Path, string? Target = null, int Pid = 0, long StartTicks = 0);
 
 /// <summary>
@@ -34,7 +34,7 @@ internal sealed class Journal(string file, TextWriter log)
     /// <summary>Undo everything recorded: stop processes, then remove links, then restore parked folders.</summary>
     public void Replay()
     {
-        foreach (var kind in new[] { EntryKind.Process, EntryKind.Link, EntryKind.Park })
+        foreach (var kind in new[] { EntryKind.Process, EntryKind.Link, EntryKind.Park, EntryKind.FileBackup })
             foreach (var entry in entries.Where(e => e.Kind == kind).Reverse().ToList())
             {
                 try
@@ -73,7 +73,27 @@ internal sealed class Journal(string file, TextWriter log)
                     log.WriteLine($"Restored {entry.Target}");
                 }
                 break;
+            case EntryKind.FileBackup:
+                if (File.Exists(entry.Path))
+                {
+                    File.Copy(entry.Path, entry.Target!, overwrite: true);
+                    File.Delete(entry.Path);
+                }
+                break;
         }
+    }
+
+    /// <summary>
+    /// Copies a file of the player's that the games overwrite, and puts it back when the run is undone. A file that does
+    /// not exist yet needs nothing.
+    /// </summary>
+    public void BackUp(string file, string backupDir, string name)
+    {
+        if (!File.Exists(file)) return;
+        Directory.CreateDirectory(backupDir);
+        var copy = System.IO.Path.Combine(backupDir, name);
+        File.Copy(file, copy, overwrite: true);
+        Add(new JournalEntry(EntryKind.FileBackup, copy, file));
     }
 
     private void Save()

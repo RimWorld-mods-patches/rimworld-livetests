@@ -135,4 +135,20 @@ public class CleanupTests
         Assert.That(Directory.EnumerateFileSystemEntries(Mods).Select(Path.GetFileName), Is.EqualTo(new[] { "zz-livetest-real" }));
         Assert.That(File.Exists(Path.Combine(source, "payload.txt")));
     }
+
+    [Test]
+    public void ABackedUpFileIsPutBackOnReplay()
+    {
+        var log = Path.Combine(root, "Player.log");
+        File.WriteAllText(log, "the player's log");
+        var journal = NewJournal();
+        journal.BackUp(log, Path.Combine(root, "state", "backup"), "0-Player.log");
+        File.WriteAllText(log, "a test game's log");
+
+        // A new journal, as after a crashed run.
+        NewJournal().Replay();
+
+        Assert.That(File.ReadAllText(log), Is.EqualTo("the player's log"));
+        Assert.That(NewJournal().Entries, Is.Empty);
+    }
 }

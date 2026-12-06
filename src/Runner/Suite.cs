@@ -14,7 +14,11 @@ internal sealed class CaseResult(string id, string name)
 }
 
 /// <param name="Source">Where a tester gets it, shown when it is missing.</param>
-internal sealed record ModRequirement(string PackageId, string Name, string Source);
+/// <param name="AnyGameVersion">
+/// Takes an installed copy whose About.xml does not list this game version, as RimWorld itself loads it with a warning:
+/// for a suite that reproduces a player's own mod list.
+/// </param>
+internal sealed record ModRequirement(string PackageId, string Name, string Source, bool AnyGameVersion = false);
 
 /// <summary>One game of a run.</summary>
 /// <param name="StartInGame">Starts in a quicktest colony; otherwise the game waits in the main menu.</param>

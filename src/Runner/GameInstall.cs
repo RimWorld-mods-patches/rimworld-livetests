@@ -58,6 +58,25 @@ internal sealed record GameInstall(string Root, string Executable, string ModsDi
     public string? WorkshopDir =>
         Path.GetFullPath(Path.Combine(Root, "..", "..", "workshop", "content", SteamAppId)) is var dir && Directory.Exists(dir) ? dir : null;
 
+    /// <summary>
+    /// The player's own engine logs. The .NET builds of 1.7 rotate Logs/Player.log of the player's data folder to
+    /// Player-prev.log and write a new one even when a game is given -logFile and -savedatafolder. Games are launched
+    /// with -NoFileLog, which stops that; a run still keeps a copy of both and puts them back, for a build without it.
+    /// </summary>
+    public IReadOnlyList<string> PlayerLogs
+    {
+        get
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var logs = OperatingSystem.IsWindows()
+                ? Path.Combine(home, "AppData", "LocalLow", "Ludeon Studios", "RimWorld by Ludeon Studios", "Logs")
+                : OperatingSystem.IsMacOS()
+                    ? Path.Combine(home, "Library", "Application Support", "Ludeon Studios", "RimWorld by Ludeon Studios", "Logs")
+                    : null;
+            return logs == null ? [] : [Path.Combine(logs, "Player.log"), Path.Combine(logs, "Player-prev.log")];
+        }
+    }
+
     public static GameInstall Locate(string? explicitPath)
     {
         var root = explicitPath != null ? RootFrom(explicitPath) : FindSteamInstall()

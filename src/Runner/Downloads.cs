@@ -297,6 +297,11 @@ internal sealed class ModResolver(Manifest manifest, IReadOnlyList<ModFolder> ex
                 var copies = installed.Where(m => m.PackageId == required.PackageId).ToList();
                 // An installed copy for another game version would not load.
                 mod = copies.FirstOrDefault(m => m.Supports(game.Version));
+                if (mod == null && required.AnyGameVersion && copies.Count > 0)
+                {
+                    mod = copies[0];
+                    Console.WriteLine($"Using {required.Name} from {mod.Path}, which does not list RimWorld {game.Version}.");
+                }
                 if (mod == null)
                 {
                     missing.Add($"  {required.Name} ({required.PackageId}): {required.Source}"

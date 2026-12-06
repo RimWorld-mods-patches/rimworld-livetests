@@ -195,6 +195,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         Directory.CreateDirectory(runDir);
         var evidence = new JsonArray();
         var peers = suiteDefinition.Peers.Select(spec => new Peer(spec.Role, runDir, journal, evidence)).ToList();
+        // The .NET builds of 1.7 also write the player's own Player.log, whatever -logFile says.
+        for (var i = 0; i < game.PlayerLogs.Count; i++)
+            journal.BackUp(game.PlayerLogs[i], Path.Combine(workDir, "state", "backup"), $"{i}-{Path.GetFileName(game.PlayerLogs[i])}");
         Report? report = null;
         try
         {

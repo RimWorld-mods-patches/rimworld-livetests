@@ -67,9 +67,11 @@ internal sealed partial class Peer : IDisposable
     public void Launch(GameInstall game, string runDir, string username, bool quickTest)
     {
         // Current 1.7 builds ignore -logFile and log to stdout, so stdout becomes the log; older builds write here.
+        // -NoFileLog keeps the .NET builds from also rotating and writing the player's own Logs/Player.log.
         string[] args =
         [
-            "-savedatafolder=" + Profile, "-logFile", Path.ChangeExtension(LogPath, ".engine.log"), "-username=" + username,
+            "-savedatafolder=" + Profile, "-logFile", Path.ChangeExtension(LogPath, ".engine.log"), "-NoFileLog",
+            "-username=" + username,
             .. quickTest ? new[] { "-quicktest" } : []
         ];
         File.WriteAllText(Path.Combine(runDir, "steam_appid.txt"), GameInstall.SteamAppId);
