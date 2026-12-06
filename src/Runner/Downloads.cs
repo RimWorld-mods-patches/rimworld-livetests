@@ -267,9 +267,10 @@ internal sealed class Bundle(string dir)
 /// <summary>
 /// Finds each mod a run needs. A mod comes from --mod when given there, otherwise from the bundle, otherwise from its
 /// pinned download; a mod nothing pins comes from the game's Mods folder, otherwise from the Steam Workshop folder.
+/// A mod still missing whose source is a Steam Workshop page is downloaded through Steam, then looked for again.
 /// </summary>
 internal sealed class ModResolver(Manifest manifest, IReadOnlyList<ModFolder> explicitMods, Bundle? bundle, string cacheDir,
-    HttpClient? http, GameInstall game)
+    HttpClient? http, GameInstall game, IWorkshop? workshop = null)
 {
     public async Task<ModFolder> ResolveAsync(ModRequirement required, CancellationToken ct) =>
         (await ResolveAsync([required], ct))[0];
@@ -278,44 +279,61 @@ internal sealed class ModResolver(Manifest manifest, IReadOnlyList<ModFolder> ex
     public async Task<List<ModFolder>> ResolveAsync(IReadOnlyList<ModRequirement> requirements, CancellationToken ct)
     {
         List<ModFolder>? installed = null;
-        var resolved = new List<ModFolder>();
-        var missing = new List<string>();
-        foreach (var required in requirements)
+        var resolved = new ModFolder?[requirements.Count];
+        var missing = new SortedDictionary<int, string>();
+        for (var i = 0; i < requirements.Count; i++)
         {
+            var required = requirements[i];
             var mod = explicitMods.FirstOrDefault(m => m.PackageId == required.PackageId) ?? bundle?.Find(required.PackageId);
             var pin = manifest.Find(required.PackageId);
             if (mod == null && pin is { Self: false } && http != null)
                 mod = await Downloads.EnsureAsync(pin, cacheDir, http, ct);
             if (mod == null && pin is { Self: true })
-            {
-                missing.Add($"  {required.Name} ({required.PackageId}): this build has no bundled copy; pass the folder you built with --mod");
-                continue;
-            }
-            if (mod == null)
-            {
-                installed ??= Installed();
-                var copies = installed.Where(m => m.PackageId == required.PackageId).ToList();
-                // An installed copy for another game version would not load.
-                mod = copies.FirstOrDefault(m => m.Supports(game.Version));
-                if (mod == null && required.AnyGameVersion && copies.Count > 0)
-                {
-                    mod = copies[0];
-                    Console.WriteLine($"Using {required.Name} from {mod.Path}, which does not list RimWorld {game.Version}.");
-                }
-                if (mod == null)
-                {
-                    missing.Add($"  {required.Name} ({required.PackageId}): {required.Source}"
-                        + (copies.Count > 0 ? $"\n    installed at {copies[0].Path}, but not for RimWorld {game.Version}" : ""));
-                    continue;
-                }
-            }
-            resolved.Add(mod);
+                missing[i] = $"  {required.Name} ({required.PackageId}): this build has no bundled copy; pass the folder you built with --mod";
+            else if (mod != null)
+                resolved[i] = mod;
+            else if ((resolved[i] = FromInstalled(installed ??= Installed(), required, out var why)) == null)
+                missing[i] = why!;
         }
+
+        var downloadable = missing.Keys.Where(i => requirements[i].WorkshopId != null && manifest.Find(requirements[i].PackageId) == null)
+            .ToList();
+        if (workshop != null && downloadable.Count > 0)
+        {
+            var result = await workshop.DownloadAsync(
+                downloadable.Select(i => (requirements[i].WorkshopId!.Value, requirements[i].Name)).DistinctBy(item => item.Item1).ToList(), ct);
+            installed = Installed().Concat(result.Folders.Values.Select(ModFolder.Read).OfType<ModFolder>()).DistinctBy(m => m.Path).ToList();
+            foreach (var i in downloadable)
+            {
+                if ((resolved[i] = FromInstalled(installed, requirements[i], out var why)) != null)
+                    missing.Remove(i);
+                else
+                    missing[i] = why + (result.Failed.TryGetValue(requirements[i].WorkshopId!.Value, out var failure)
+                        ? $"\n    could not download it: {failure}"
+                        : "");
+            }
+        }
+
         if (missing.Count > 0)
             throw new SetupException("These mods are needed but not installed for this game version:\n"
-                + string.Join("\n", missing)
+                + string.Join("\n", missing.Values)
                 + "\nSubscribe to them on the Steam Workshop, or pass a mod folder with --mod.");
-        return resolved;
+        return resolved.Select(m => m!).ToList();
+    }
+
+    private ModFolder? FromInstalled(List<ModFolder> installed, ModRequirement required, out string? missing)
+    {
+        var copies = installed.Where(m => m.PackageId == required.PackageId).ToList();
+        // An installed copy for another game version would not load.
+        var mod = copies.FirstOrDefault(m => m.Supports(game.Version));
+        if (mod == null && required.AnyGameVersion && copies.Count > 0)
+        {
+            mod = copies[0];
+            Console.WriteLine($"Using {required.Name} from {mod.Path}, which does not list RimWorld {game.Version}.");
+        }
+        missing = mod != null ? null : $"  {required.Name} ({required.PackageId}): {required.Source}"
+            + (copies.Count > 0 ? $"\n    installed at {copies[0].Path}, but not for RimWorld {game.Version}" : "");
+        return mod;
     }
 
     private List<ModFolder> Installed() =>

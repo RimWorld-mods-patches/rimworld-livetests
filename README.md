@@ -86,6 +86,13 @@ Copy `wrapper/livetests-wrapper.targets` into a folder of your repo, and add nex
 A mod a suite needs that the manifest does not pin is taken from the tester's Mods or Workshop folder, or from
 `--mod`. The report lists what was loaded, with versions.
 
+When such a mod is missing and its source is a Steam Workshop page (`https://steamcommunity.com/sharedfiles/filedetails/?id=…`),
+the runner asks the Steam client to download it, through the game's own Steam API library and the account the tester
+is signed in to. The runner handles no login, and the item is downloaded, not subscribed: the tester's subscriptions do
+not change, and Steam keeps the item in the Workshop folder as it keeps a subscribed one. Steam must be running; while
+the download runs it shows the tester as playing RimWorld. A mod Steam cannot download stays in the missing-mods error,
+with the reason.
+
 ### Building
 
 ```sh

@@ -150,4 +150,90 @@ public class SuiteTests
         Assert.That(DlcGate.Detail([Dlc.Royalty]), Is.EqualTo("needs Royalty, which is not loaded"));
         Assert.That(DlcGate.Detail([Dlc.Royalty, Dlc.Biotech]), Is.EqualTo("needs Royalty and Biotech, which are not loaded"));
     }
+
+    private const string Workshop = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
+
+    /// <summary>Downloads by creating the mod in a folder of its own, as Steam reports one.</summary>
+    private sealed class FakeWorkshop(Func<ulong, string?> download) : IWorkshop
+    {
+        public List<ulong> Asked { get; } = [];
+
+        public Task<WorkshopResult> DownloadAsync(IReadOnlyList<(ulong Id, string Name)> items, CancellationToken ct)
+        {
+            Asked.AddRange(items.Select(i => i.Id));
+            var folders = items.Select(i => (i.Id, Folder: download(i.Id))).ToList();
+            return Task.FromResult(new WorkshopResult(
+                folders.Where(f => f.Folder != null).ToDictionary(f => f.Id, f => f.Folder!),
+                folders.Where(f => f.Folder == null).ToDictionary(f => f.Id, _ => "no such item")));
+        }
+    }
+
+    [Test]
+    public void WorkshopIdsComeFromWorkshopPages()
+    {
+        Assert.That(new ModRequirement("a", "A", Workshop + "123").WorkshopId, Is.EqualTo(123UL));
+        Assert.That(new ModRequirement("a", "A", "https://steamcommunity.com/workshop/filedetails/?searchtext=&id=45").WorkshopId,
+            Is.EqualTo(45UL));
+        Assert.That(new ModRequirement("a", "A", "https://github.com/owner/a").WorkshopId, Is.Null);
+        Assert.That(new ModRequirement("a", "A", "pinned").WorkshopId, Is.Null);
+    }
+
+    [Test]
+    public async Task MissingWorkshopModsAreDownloadedAndKeepTheirOrder()
+    {
+        Mod(Path.Combine(game.ModsDir, "LocalB"), "b");
+        var downloads = Path.Combine(root, "elsewhere");
+        var workshop = new FakeWorkshop(id => Mod(Path.Combine(downloads, id.ToString()), id == 1 ? "a" : "c"));
+        var resolver = new ModResolver(Manifest.Parse(Pins, null), [], null, Path.Combine(root, "cache"), http: null, game, workshop);
+
+        var mods = await resolver.ResolveAsync(
+            [new("a", "A", Workshop + "1"), new("b", "B", Workshop + "2"), new("c", "C", Workshop + "3")], CancellationToken.None);
+
+        Assert.That(mods.Select(m => m.PackageId), Is.EqualTo(new[] { "a", "b", "c" }));
+        Assert.That(mods[0].Path, Does.StartWith(downloads));
+        Assert.That(workshop.Asked, Is.EqualTo(new[] { 1UL, 3UL }), "an installed mod is not downloaded");
+    }
+
+    [Test]
+    public void AModThatCouldNotBeDownloadedSaysWhy()
+    {
+        var workshop = new FakeWorkshop(_ => null);
+        var resolver = new ModResolver(Manifest.Parse(Pins, null), [], null, Path.Combine(root, "cache"), http: null, game, workshop);
+
+        var e = Assert.ThrowsAsync<SetupException>(() =>
+            resolver.ResolveAsync([new("a", "A", Workshop + "1"), new("b", "B", "https://example.invalid/b")], CancellationToken.None));
+
+        Assert.That(e!.Message, Does.Contain("could not download it: no such item"));
+        Assert.That(e.Message, Does.Contain("https://example.invalid/b"));
+        Assert.That(workshop.Asked, Is.EqualTo(new[] { 1UL }), "only Workshop pages are downloaded");
+    }
+
+    [Test]
+    public async Task ADownloadedCopyForAnotherGameVersionIsTakenOnlyForAnyGameVersion()
+    {
+        var workshop = new FakeWorkshop(id => Mod(Path.Combine(game.WorkshopDir!, id.ToString()), "a", "1.6"));
+        var resolver = new ModResolver(Manifest.Parse(Pins, null), [], null, Path.Combine(root, "cache"), http: null, game, workshop);
+
+        var e = Assert.ThrowsAsync<SetupException>(() => resolver.ResolveAsync([new("a", "A", Workshop + "1")], CancellationToken.None));
+        Assert.That(e!.Message, Does.Contain("not for RimWorld 1.7"));
+        Assert.That((await resolver.ResolveAsync([new("a", "A", Workshop + "1", AnyGameVersion: true)], CancellationToken.None))[0]
+            .FolderName, Is.EqualTo("1"));
+    }
+
+    [Test]
+    public void TheSteamLibraryIsTheGamesOwnNotAMods()
+    {
+        var name = OperatingSystem.IsWindows() ? "steam_api64.dll" : OperatingSystem.IsMacOS() ? "libsteam_api.dylib" : "libsteam_api.so";
+        void Touch(params string[] parts)
+        {
+            var path = Path.Combine([game.Root, .. parts]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "");
+        }
+        Touch("Mods", "x", name);
+        Assert.That(SteamWorkshop.FindLibrary(game.Root), Is.Null);
+        Touch("Game.app", "Contents", "MacOS", "x64", name);
+        Touch("Game.app", "Contents", "MacOS", name);
+        Assert.That(SteamWorkshop.FindLibrary(game.Root), Is.EqualTo(Path.Combine(game.Root, "Game.app", "Contents", "MacOS", name)));
+    }
 }

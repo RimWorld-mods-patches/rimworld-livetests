@@ -177,7 +177,8 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         suiteDefinition.Preflight();
 
         using var http = Program.CreateHttp();
-        var resolver = new ModResolver(manifest, explicitMods, bundle, Path.Combine(workDir, "cache"), http, game);
+        var resolver = new ModResolver(manifest, explicitMods, bundle, Path.Combine(workDir, "cache"), http, game,
+            new SteamWorkshop(game, Path.Combine(workDir, "state", "steam")));
         var suiteMods = await resolver.ResolveAsync(suiteDefinition.Mods, ct);
         var extraMods = explicitMods.Where(m => suiteMods.All(r => r.PackageId != m.PackageId)
             && m.PackageId is not (Manifest.RimApiId or Manifest.DebugActionsId or Manifest.HarmonyId)).ToList();
