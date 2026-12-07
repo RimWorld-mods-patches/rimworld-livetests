@@ -109,7 +109,9 @@ internal sealed class SuitesReport
     public string? IssueUrl()
     {
         if (Issues == null) return null;
-        var environment = Suites.FirstOrDefault(s => s.Run != null)?.Run!.Report.Environment;
+        // The environment of the first suite that did not pass, which the issue is about; mods differ between suites.
+        var described = Suites.FirstOrDefault(s => s.Run != null && s.Status != "PASS") ?? Suites.FirstOrDefault(s => s.Run != null);
+        var environment = described?.Run!.Report.Environment;
         var title = $"Live tests ({Suites.Count} suites) {Status}"
             + (environment == null ? "" : $": {environment["tested"]} on {environment["os"]}, DLC: {environment["dlc"]}");
         var body = new StringBuilder().AppendLine(SuiteTable());
@@ -118,7 +120,7 @@ internal sealed class SuitesReport
             body.AppendLine($"**{s.Suite}**").AppendLine().AppendLine(s.Run!.Report.CaseTable());
             if (s.Run.Report.Error != null) body.AppendLine("Stopped: " + Report.Cell(s.Run.Report.Error)).AppendLine();
         }
-        if (environment != null) body.AppendLine(Suites.First(s => s.Run != null).Run!.Report.EnvironmentTable());
+        if (described != null) body.AppendLine(described.Run!.Report.EnvironmentTable());
         body.AppendLine("<!-- Please drag report.zip from the results folder into this issue. -->");
         var text = Scrubber.ForCurrentUser().Apply(body.ToString());
         if (text.Length > 5000) text = text[..5000] + "\n…";

@@ -95,6 +95,8 @@ public class MultiSuiteTests
         var issue = Uri.UnescapeDataString(report.IssueUrl()!);
         Assert.That(issue, Does.Contain("Live tests (3 suites) FAIL: My Mod 1.0 on TestOS"));
         Assert.That(issue, Does.Contain("**beta**").And.Not.Contain("**alpha**"));
+        // The environment is the failing suite's, not the first suite's.
+        Assert.That(issue, Does.Contain("| suite | beta |").And.Not.Contain("| suite | alpha |"));
     }
 
     [Test]
