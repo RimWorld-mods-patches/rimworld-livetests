@@ -78,7 +78,7 @@ public static class Program
                     Console.WriteLine(await FetchAsync(options, workDir, cts.Token));
                     return ExitCodes.Pass;
             }
-            using var _ = AcquireLock(workDir);
+            using var runLock = AcquireLock(workDir);
             // Every line from here on also goes to the dashboard.
             Console.SetOut(new ConsoleTee(stdout, status, "out"));
             Console.SetError(new ConsoleTee(stderr, status, "err"));
@@ -98,7 +98,7 @@ public static class Program
             {
                 dashboard = Dashboard.Start(port, status);
                 Console.WriteLine($"Dashboard: {dashboard.Url}");
-                if (!options.NoOpen && !Console.IsOutputRedirected) Run.Open(dashboard.Url);
+                if (!options.NoOpen && !Console.IsOutputRedirected) _ = dashboard.OpenUnlessWatchedAsync(Run.Open);
             }
             return await new Run(options, workDir, journal, status).ExecuteAsync(cts.Token);
         }

@@ -136,6 +136,50 @@ public class DashboardTests
     }
 
     [Test]
+    public async Task ARunnerThatRestartsOnTheSamePortIsANewRun()
+    {
+        var port = FreePort();
+        using var http = new HttpClient();
+        async Task<string> RunIdOf(RunStatus status)
+        {
+            var dashboard = Dashboard.Start(port, status);
+            try
+            {
+                status.Abort("PASS", "done", 0);
+                return (string)JsonNode.Parse(await http.GetStringAsync(dashboard.Url + "api/status"))!["run_id"]!;
+            }
+            finally
+            {
+                await dashboard.DisposeAsync();
+            }
+        }
+        var first = await RunIdOf(new RunStatus());
+        var second = await RunIdOf(new RunStatus());
+        Assert.That(first, Is.Not.Empty);
+        Assert.That(second, Is.Not.EqualTo(first));
+    }
+
+    [Test]
+    public async Task ThePageOpensOnlyWhenNoPageWatches()
+    {
+        var opened = new List<string>();
+        var dashboard = Dashboard.Start(FreePort(), new RunStatus());
+        try
+        {
+            await dashboard.OpenUnlessWatchedAsync(opened.Add, TimeSpan.FromMilliseconds(10));
+            Assert.That(opened, Is.EqualTo(new[] { dashboard.Url }));
+            using var http = new HttpClient();
+            await http.GetStringAsync(dashboard.Url + "api/status");
+            await dashboard.OpenUnlessWatchedAsync(opened.Add, TimeSpan.FromMilliseconds(10));
+            Assert.That(opened, Has.Count.EqualTo(1));
+        }
+        finally
+        {
+            await dashboard.DisposeAsync();
+        }
+    }
+
+    [Test]
     public void APortInUseIsASetupError()
     {
         var port = FreePort();

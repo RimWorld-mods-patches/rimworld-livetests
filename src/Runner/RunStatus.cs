@@ -17,6 +17,10 @@ internal sealed class RunStatus
     public static readonly string[] Phases = ["setup", "games", "cases", "teardown", "done"];
 
     private const int FeedLimit = 1000;
+
+    /// <summary>Tells this run from the next one a runner serves on the same port, so an open page starts over.</summary>
+    public string Id { get; } = Guid.NewGuid().ToString("N")[..12];
+
     private readonly object gate = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly DateTime startedAt = DateTime.UtcNow;
@@ -178,7 +182,7 @@ internal sealed class RunStatus
         {
             return new JsonObject
             {
-                ["name"] = name, ["phase"] = phase, ["phases"] = new JsonArray(Phases.Select(p => (JsonNode)p).ToArray()),
+                ["run_id"] = Id, ["name"] = name, ["phase"] = phase, ["phases"] = new JsonArray(Phases.Select(p => (JsonNode)p).ToArray()),
                 ["done"] = result != null,
                 ["started_at"] = startedAt.ToString("O"),
                 ["elapsed_seconds"] = Math.Round(seconds ?? clock.Elapsed.TotalSeconds, 1),

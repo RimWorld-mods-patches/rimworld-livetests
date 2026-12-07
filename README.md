@@ -143,7 +143,9 @@ start.
 on this machine only: the phase, each game, each suite with its cases and the running one's time, everything the run
 printed, and the result. With several suites, each can be folded; until you scroll or click the list, it opens the
 active suite and keeps the running case in view. The page opens in the browser unless the output is redirected or `--no-open` is given; `/api/status` returns
-the same state as JSON. The server stops with the runner, and an open page keeps the last state it got.
+the same state as JSON. The server stops with the runner, and an open page keeps the last state it got; it
+reloads when a new run serves the same port, so a page left open follows run after run, and a new run opens no
+second page while one is watching.
 
 It finds RimWorld through Steam, or `--game`. Every change outside its work folder is journaled before it is made,
 and undone at the end of the run, on Ctrl+C or a closed window, on the next start, or by `cleanup`:

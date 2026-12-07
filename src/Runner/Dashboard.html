@@ -1,7 +1,8 @@
 <!doctype html>
 <!--
   The live dashboard a runner serves with --port. It polls /api/status once a second and keeps the last state it got
-  after the runner stops. Self-contained: it loads nothing from the network.
+  after the runner stops. It keeps asking, and reloads when another run answers on the same port, so one open page
+  follows run after run. Self-contained: it loads nothing from the network.
 -->
 <html lang="en">
 <head>
@@ -171,7 +172,7 @@
   const $ = id => document.getElementById(id);
   const PHASE_NAMES = { setup: "Setup", games: "Starting games", cases: "Cases", teardown: "Cleanup", done: "Done" };
   const COLORS = { PASS: "var(--pass)", FAIL: "var(--fail)", BLOCKED: "var(--blocked)", RUNNING: "var(--run)" };
-  let after = 0, last = null, lastOk = 0, stopped = false;
+  let after = 0, last = null, lastOk = 0, lost = false, runId = null;
   // Until the user scrolls, clicks or toggles in the list, the active suite opens, the others close, and the list keeps
   // the running case in view. Touching it freezes the list as it is; Follow hands it back.
   let following = true;
@@ -330,9 +331,9 @@
 
   function footer() {
     const f = $("footer");
-    if (stopped && last && last.done) f.replaceChildren("The run is over; the runner has stopped serving this page.");
-    else if (stopped || (lastOk && Date.now() - lastOk > 5000))
-      f.replaceChildren(el("span", { class: "off", text: "Lost the runner" }), last ? " · showing the last state" : "");
+    if (lost && last && last.done) f.textContent = "The run is over and its runner has stopped. A new run on this port shows here.";
+    else if (lost) f.replaceChildren(el("span", { class: "off", text: "Lost the runner" }),
+      (last ? " · showing the last state" : "") + " · a runner that serves this port again shows here");
     else if (lastOk) f.textContent = "Live · updates every second";
   }
 
@@ -340,15 +341,22 @@
     try {
       const response = await fetch("/api/status?after=" + after, { cache: "no-store" });
       if (!response.ok) throw new Error(response.status);
-      last = await response.json();
+      const data = await response.json();
+      // Another run on this port: start over from its own page, with nothing kept from this one.
+      if (runId && data.run_id !== runId) {
+        location.reload();
+        return;
+      }
+      runId = data.run_id;
+      last = data;
       lastOk = Date.now();
-      stopped = false;
+      lost = false;
       render(last);
     } catch {
-      if (last && last.done) stopped = true;
+      lost = true;
     }
     footer();
-    if (!(stopped && last && last.done)) setTimeout(poll, 1000);
+    setTimeout(poll, lost ? 2000 : 1000);
   }
   poll();
 })();
