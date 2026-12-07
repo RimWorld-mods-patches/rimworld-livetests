@@ -160,26 +160,6 @@ public class DashboardTests
     }
 
     [Test]
-    public async Task ThePageOpensOnlyWhenNoPageWatches()
-    {
-        var opened = new List<string>();
-        var dashboard = Dashboard.Start(FreePort(), new RunStatus());
-        try
-        {
-            await dashboard.OpenUnlessWatchedAsync(opened.Add, TimeSpan.FromMilliseconds(10));
-            Assert.That(opened, Is.EqualTo(new[] { dashboard.Url }));
-            using var http = new HttpClient();
-            await http.GetStringAsync(dashboard.Url + "api/status");
-            await dashboard.OpenUnlessWatchedAsync(opened.Add, TimeSpan.FromMilliseconds(10));
-            Assert.That(opened, Has.Count.EqualTo(1));
-        }
-        finally
-        {
-            await dashboard.DisposeAsync();
-        }
-    }
-
-    [Test]
     public void APortInUseIsASetupError()
     {
         var port = FreePort();

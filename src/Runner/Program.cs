@@ -97,8 +97,8 @@ public static class Program
             if (options.Port is { } port)
             {
                 dashboard = Dashboard.Start(port, status);
+                // A link only: the runner opens no browser tab. A person clicks it; an agent decides whether to show it.
                 Console.WriteLine($"Dashboard: {dashboard.Url}");
-                if (!options.NoOpen && !Console.IsOutputRedirected) _ = dashboard.OpenUnlessWatchedAsync(Run.Open);
             }
             return await new Run(options, workDir, journal, status).ExecuteAsync(cts.Token);
         }
@@ -314,13 +314,10 @@ internal sealed class Run(Options options, string workDir, Journal journal, RunS
             Console.WriteLine($"Send this run: open the link below, then drag {zip} into the issue.");
             Console.WriteLine(issueUrl);
         }
-        // Only for a person at a console: a run whose output a script or agent captures opens nothing, since the
-        // window it opens may belong to a sandbox that cannot see the results folder ("Location is not available").
-        if (!options.NoOpen && !Console.IsOutputRedirected)
-        {
-            Open(runDir);
-            if (issueUrl != null) Open(issueUrl);
-        }
+        // The results folder, only for a person at a console: a run whose output a script or agent captures opens
+        // nothing, since the window it opens may belong to a sandbox that cannot see the folder ("Location is not
+        // available"). Links, the issue's among them, are printed and never opened in a browser.
+        if (!options.NoOpen && !Console.IsOutputRedirected) OpenFolder(runDir);
         return issueUrl;
     }
 
@@ -462,8 +459,8 @@ internal sealed class Run(Options options, string workDir, Journal journal, RunS
         return new SuiteRun(report, report.Write(peers), peers);
     }
 
-    /// <summary>Opens a folder or URL with the desktop's default handler.</summary>
-    internal static void Open(string target)
+    /// <summary>Shows a folder in the desktop's file manager.</summary>
+    private static void OpenFolder(string target)
     {
         try
         {

@@ -22,7 +22,7 @@ internal sealed class Dashboard : IAsyncDisposable
     private readonly RunStatus status;
     private readonly Task loop;
     private long lastPollTicks;
-    private volatile bool servedResult, stopped;
+    private volatile bool servedResult;
 
     public string Url { get; }
 
@@ -119,20 +119,9 @@ internal sealed class Dashboard : IAsyncDisposable
         if (request.HttpMethod != "HEAD") response.OutputStream.Write(body);
     }
 
-    /// <summary>
-    /// Opens the page in the browser unless one already watches this port: a page left open from an earlier run asks
-    /// every 2 seconds, and takes this run over by itself.
-    /// </summary>
-    public async Task OpenUnlessWatchedAsync(Action<string> open, TimeSpan? wait = null)
-    {
-        await Task.Delay(wait ?? TimeSpan.FromSeconds(3));
-        if (!stopped && Interlocked.Read(ref lastPollTicks) == 0) open(Url);
-    }
-
     /// <summary>Lets a page that is watching the run fetch its result, for up to 3 seconds, then stops serving.</summary>
     public async ValueTask DisposeAsync()
     {
-        stopped = true;
         var watched = DateTime.UtcNow - new DateTime(Interlocked.Read(ref lastPollTicks), DateTimeKind.Utc) < TimeSpan.FromSeconds(5);
         var until = DateTime.UtcNow.AddSeconds(3);
         while (watched && !servedResult && DateTime.UtcNow < until) await Task.Delay(100);

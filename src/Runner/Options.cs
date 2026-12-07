@@ -26,8 +26,8 @@ internal sealed class Options
           --test-mod <dir>       test mod folder (default: the one built into this program)
           --work-dir <dir>       where downloads, state and results go (default: a per-user folder)
           --keep-open            leave the games running afterwards; run `{exe} cleanup` when done
-          --no-open              do not open the dashboard or the results folder (never opened when output is
-                                 redirected)
+          --no-open              do not open the results folder at the end (never opened when output is
+                                 redirected; links are only printed)
           --port <n>             serve a live dashboard of the run at http://127.0.0.1:<n>/ (localhost on
                                  Windows) while it runs
           --verbose              show stack traces for unexpected errors
