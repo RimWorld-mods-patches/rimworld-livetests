@@ -26,6 +26,8 @@ public class MiscTests
         Assert.That(scrubber.Apply(@"C:\Users\Alexandra\AppData and ""C:\\Users\\Alexandra\\x"" by alexandra"),
             Is.EqualTo(@"~\AppData and ""~\\x"" by <user>"));
         Assert.That(new Scrubber("/home/bob", "bob").Apply("bobcat in /home/bob/x"), Is.EqualTo("bobcat in ~/x"));
+        Assert.That(new Scrubber("/home/bob", "bob").Apply("Caching Steam ID:  76561197960287930 [API loaded no]"),
+            Is.EqualTo("Caching Steam ID:  <steam id> [API loaded no]"));
     }
 
     [Test]

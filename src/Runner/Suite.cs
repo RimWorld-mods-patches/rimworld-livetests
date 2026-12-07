@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
@@ -13,12 +14,20 @@ internal sealed class CaseResult(string id, string name)
     public JsonNode? Evidence { get; set; }
 }
 
-/// <param name="Source">Where a tester gets it, shown when it is missing.</param>
+/// <param name="Source">
+/// Where a tester gets it, shown when it is missing. A Steam Workshop page in it also lets the runner download a missing mod.
+/// </param>
 /// <param name="AnyGameVersion">
 /// Takes an installed copy whose About.xml does not list this game version, as RimWorld itself loads it with a warning:
 /// for a suite that reproduces a player's own mod list.
 /// </param>
-internal sealed record ModRequirement(string PackageId, string Name, string Source, bool AnyGameVersion = false);
+internal sealed record ModRequirement(string PackageId, string Name, string Source, bool AnyGameVersion = false)
+{
+    public ulong? WorkshopId =>
+        Regex.Match(Source, @"https://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/\?(?:\S*?&)?id=(\d+)") is { Success: true } m
+            ? ulong.Parse(m.Groups[1].Value)
+            : null;
+}
 
 /// <summary>One game of a run.</summary>
 /// <param name="StartInGame">Starts in a quicktest colony; otherwise the game waits in the main menu.</param>

@@ -177,7 +177,8 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         suiteDefinition.Preflight();
 
         using var http = Program.CreateHttp();
-        var resolver = new ModResolver(manifest, explicitMods, bundle, Path.Combine(workDir, "cache"), http, game);
+        var resolver = new ModResolver(manifest, explicitMods, bundle, Path.Combine(workDir, "cache"), http, game,
+            new SteamWorkshop(game, Path.Combine(workDir, "state", "steam")));
         var suiteMods = await resolver.ResolveAsync(suiteDefinition.Mods, ct);
         var extraMods = explicitMods.Where(m => suiteMods.All(r => r.PackageId != m.PackageId)
             && m.PackageId is not (Manifest.RimApiId or Manifest.DebugActionsId or Manifest.HarmonyId)).ToList();
@@ -221,6 +222,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             // Where each mod came from, so a run against a floating pin can be repeated with the same build.
             string Source(ModFolder m) =>
                 explicitMods.Any(e => FsLinks.SamePath(e.Path, m.Path)) ? "--mod folder"
+                : resolver.Downloaded(m) ? "downloaded from the Steam Workshop"
                 : Downloads.Describe(m) ?? (bundle != null && m.Path.StartsWith(bundle.Dir) ? "bundled" : "installed");
             var loaded = mods.Concat([rimApi, debugActions]).Concat(harmony == null ? [] : [harmony]);
             report = new Report

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace LiveTests.Runner;
 
@@ -146,8 +147,11 @@ internal sealed class Report
 }
 
 /// <summary>Game logs contain the home folder and the OS user name; reports are meant to be shared.</summary>
-internal sealed class Scrubber(string home, string user)
+internal sealed partial class Scrubber(string home, string user)
 {
+    [GeneratedRegex(@"\b7656119\d{10}\b")]
+    private static partial Regex SteamId();
+
     public static Scrubber ForCurrentUser() =>
         new(System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), System.Environment.UserName);
 
@@ -161,6 +165,7 @@ internal sealed class Scrubber(string home, string user)
         }
         // Short names would also match ordinary words.
         if (user.Length >= 4) text = text.Replace(user, "<user>", StringComparison.OrdinalIgnoreCase);
-        return text;
+        // The Steam API prints the player's Steam ID into each game's log.
+        return SteamId().Replace(text, "<steam id>");
     }
 }
