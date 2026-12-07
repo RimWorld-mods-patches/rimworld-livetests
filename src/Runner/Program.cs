@@ -63,6 +63,9 @@ public static class Program
         using var sighup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnSignal);
 
         var workDir = Path.GetFullPath(options.WorkDir ?? DefaultWorkDir);
+        var status = RunStatus.Current;
+        var (stdout, stderr) = (Console.Out, Console.Error);
+        Dashboard? dashboard = null;
         try
         {
             switch (options.Command)
@@ -76,6 +79,9 @@ public static class Program
                     return ExitCodes.Pass;
             }
             using var _ = AcquireLock(workDir);
+            // Every line from here on also goes to the dashboard.
+            Console.SetOut(new ConsoleTee(stdout, status, "out"));
+            Console.SetError(new ConsoleTee(stderr, status, "err"));
             var journal = new Journal(Path.Combine(workDir, "state", "journal.json"), Console.Out);
             // Undo whatever a crashed or killed run left behind before touching anything.
             journal.Replay();
@@ -88,22 +94,34 @@ public static class Program
                 Console.WriteLine("Clean.");
                 return ExitCodes.Pass;
             }
-            return await new Run(options, workDir, journal).ExecuteAsync(cts.Token);
+            if (options.Port is { } port)
+            {
+                dashboard = Dashboard.Start(port, status);
+                Console.WriteLine($"Dashboard: {dashboard.Url}");
+                if (!options.NoOpen && !Console.IsOutputRedirected) Run.Open(dashboard.Url);
+            }
+            return await new Run(options, workDir, journal, status).ExecuteAsync(cts.Token);
         }
         catch (SetupException e)
         {
             Console.Error.WriteLine("Setup error: " + e.Message);
-            return ExitCodes.Setup;
+            return status.Abort("SETUP ERROR", e.Message, ExitCodes.Setup);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             Console.Error.WriteLine("Interrupted.");
-            return ExitCodes.Interrupted;
+            return status.Abort("INTERRUPTED", "Interrupted.", ExitCodes.Interrupted);
         }
         catch (Exception e)
         {
             Console.Error.WriteLine("Unexpected error: " + (options.Verbose ? e.ToString() : e.Message + " (use --verbose for details)"));
-            return ExitCodes.Fail;
+            return status.Abort("ERROR", e.Message, ExitCodes.Fail);
+        }
+        finally
+        {
+            if (dashboard != null) await dashboard.DisposeAsync();
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
         }
     }
 
@@ -158,7 +176,7 @@ public static class Program
         typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
 }
 
-internal sealed class Run(Options options, string workDir, Journal journal)
+internal sealed class Run(Options options, string workDir, Journal journal, RunStatus status)
 {
     private static readonly string[] DlcOrder = ["royalty", "ideology", "biotech", "anomaly", "odyssey"];
 
@@ -169,14 +187,19 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         var game = GameInstall.Locate(options.Game);
         var dlc = options.SelectDlc(game.Dlc)
             .OrderBy(d => Array.IndexOf(DlcOrder, d.PackageId.Split('.').Last()) is var i && i < 0 ? 99 : i).ToList();
-        var bundle = Bundle.Extract(workDir);
         var suiteDefinition = options.Suite == null ? Suites.Default : Suites.Get(options.Suite);
+        status.Describe(manifest.Name);
+        status.AddSuite(suiteDefinition.Name, suiteDefinition.Description);
+        Console.WriteLine($"{manifest.Name} live tests, suite {suiteDefinition.Name}: RimWorld {game.Version}, "
+            + (dlc.Count == 0 ? "no DLC" : "DLC " + string.Join(", ", dlc.Select(d => d.FolderName))));
+        var bundle = Bundle.Extract(workDir);
         var explicitMods = Program.ReadMods(options.Mods);
         var testMod = options.TestMod != null ? Program.RequireMod(options.TestMod, "--test-mod")
             : bundle?.Find(Manifest.TestModId) ?? throw new SetupException("This build has no bundled test mod. Pass --test-mod <folder>.");
         suiteDefinition.Preflight();
 
         using var http = Program.CreateHttp();
+        Console.WriteLine("Finding the mods the suite needs...");
         var resolver = new ModResolver(manifest, explicitMods, bundle, Path.Combine(workDir, "cache"), http, game,
             new SteamWorkshop(game, Path.Combine(workDir, "state", "steam")));
         var suiteMods = await resolver.ResolveAsync(suiteDefinition.Mods, ct);
@@ -194,14 +217,18 @@ internal sealed class Run(Options options, string workDir, Journal journal)
 
         var runDir = Path.Combine(workDir, "results", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
         Directory.CreateDirectory(runDir);
+        status.SetResultsDir(runDir);
+        Console.WriteLine($"Results and game logs go to {runDir}");
         var evidence = new JsonArray();
         var peers = suiteDefinition.Peers.Select(spec => new Peer(spec.Role, runDir, journal, evidence)).ToList();
+        foreach (var peer in peers) status.SetGame(peer.Role, "not started");
         // The .NET builds of 1.7 also write the player's own Player.log, whatever -logFile says.
         for (var i = 0; i < game.PlayerLogs.Count; i++)
             journal.BackUp(game.PlayerLogs[i], Path.Combine(workDir, "state", "backup"), $"{i}-{Path.GetFileName(game.PlayerLogs[i])}");
         Report? report = null;
         try
         {
+            Console.WriteLine($"Linking the mods into {game.ModsDir}...");
             harmonyFolder ??= stager.Stage(harmony!, "harmony");
             var mods = suiteMods.Concat(extraMods).ToList();
             foreach (var mod in mods) stager.Stage(mod, "mod-" + mod.PackageId);
@@ -248,7 +275,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                     ["long_events"] = "run without waiting for the loading window",
                 },
             };
+            status.SetEnvironment(report.Environment);
 
+            status.SetPhase("games");
             Console.WriteLine($"Starting {peers.Count} RimWorld {game.Version} game{(peers.Count == 1 ? "" : "s")} (muted, about 1-3 minutes)...");
             for (var i = 0; i < peers.Count; i++)
                 peers[i].Launch(game, runDir, suiteDefinition.Peers[i].Username, suiteDefinition.Peers[i].StartInGame);
@@ -260,6 +289,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
 
             var suite = suiteDefinition.Create(peers, ct);
             report.Cases.AddRange(suite.Cases);
+            status.SetCases(suiteDefinition.Name, report.Cases);
+            status.SetPhase("cases");
+            Console.WriteLine($"Running {suite.Cases.Count} cases:");
             try
             {
                 await suite.RunAsync();
@@ -279,10 +311,12 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         }
         finally
         {
+            status.SetPhase("teardown");
             if (options.KeepOpen && !ct.IsCancellationRequested)
                 Console.WriteLine($"Games left running. Close them and run `{Program.Name} cleanup` when done.");
             else
             {
+                Console.WriteLine("Stopping the games and putting your Mods folder back...");
                 var grace = TimeSpan.FromSeconds(ct.IsCancellationRequested ? 2 : 10);
                 foreach (var peer in peers) peer.Stop(grace);
                 journal.Replay();
@@ -292,10 +326,11 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         }
 
         report.Seconds = started.Elapsed.TotalSeconds;
+        Console.WriteLine("Checking the game logs for errors...");
         report.CollectLogErrors(peers, KnownIssue.LoadEmbedded(), suiteDefinition.ErrorMarkers);
         var zip = report.Write(peers);
         Console.WriteLine();
-        Console.WriteLine($"Result: {report.Status}");
+        Console.WriteLine($"Result: {report.Status} ({report.Summary()}{(report.Summary() == "" ? "" : ", ")}{ConsoleText.Duration(report.Seconds)})");
         if (report.Error != null) Console.WriteLine(report.Error);
         if (report.Blocked != null) Console.WriteLine(report.Blocked);
         foreach (var error in report.LogErrors.Where(e => e.Known == null).Take(5))
@@ -314,17 +349,19 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             Open(runDir);
             if (issueUrl != null) Open(issueUrl);
         }
-        return report.Status switch
+        var code = report.Status switch
         {
             "PASS" => ExitCodes.Pass,
             "INTERRUPTED" => ExitCodes.Interrupted,
             "BLOCKED" => ExitCodes.Blocked,
             _ => ExitCodes.Fail,
         };
+        status.Finish(report, zip, issueUrl, code);
+        return code;
     }
 
     /// <summary>Opens a folder or URL with the desktop's default handler.</summary>
-    private static void Open(string target)
+    internal static void Open(string target)
     {
         try
         {

@@ -20,6 +20,10 @@ internal sealed partial class Peer : IDisposable
     private readonly JsonArray evidence;
     private Process? process;
     private JournalEntry? processEntry;
+    private readonly Stopwatch sinceLaunch = new();
+
+    /// <summary>How often a game that is still loading is reported.</summary>
+    private static readonly TimeSpan StillLoading = TimeSpan.FromSeconds(30);
 
     public string Role { get; }
     public string LogPath { get; }
@@ -108,6 +112,8 @@ internal sealed partial class Peer : IDisposable
             process.ErrorDataReceived += (_, e) => WriteLogLine(e.Data);
         }
         if (!process.Start()) throw new SetupException("Could not start " + game.Executable);
+        sinceLaunch.Restart();
+        RunStatus.Current.SetGame(Role, "loading");
         if (logWriter != null)
         {
             process.BeginOutputReadLine();
@@ -146,6 +152,7 @@ internal sealed partial class Peer : IDisposable
         journal.Remove(processEntry!);
         process.Dispose();
         process = null;
+        RunStatus.Current.SetGame(Role, "stopped");
         lock (logLock)
         {
             logWriter?.Dispose();
@@ -167,18 +174,36 @@ internal sealed partial class Peer : IDisposable
     public async Task WaitReadyAsync(bool playing, TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + timeout;
+        var answered = false;
+        var reported = DateTime.UtcNow;
         while (true)
         {
             if (HasExited)
+            {
+                RunStatus.Current.SetGame(Role, "exited");
                 throw new SetupException($"The {Role} game exited while loading. See {LogPath}");
+            }
             try
             {
                 using var request = new CancellationTokenSource(TimeSpan.FromSeconds(4));
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, request.Token);
                 var value = JsonNode.Parse(await Http.GetStringAsync(BaseUrl + "/api/v1/game/state", linked.Token));
-                if ((bool?)value?["success"] == true &&
-                    (!playing || (string?)value["data"]?["program_state"] == "Playing"))
-                    return;
+                if ((bool?)value?["success"] == true)
+                {
+                    if (!playing || (string?)value["data"]?["program_state"] == "Playing")
+                    {
+                        var seconds = sinceLaunch.Elapsed.TotalSeconds;
+                        RunStatus.Current.SetGame(Role, "ready", seconds);
+                        Console.WriteLine($"{Role}: ready after {ConsoleText.Duration(seconds)}");
+                        return;
+                    }
+                    if (!answered)
+                    {
+                        (answered, reported) = (true, DateTime.UtcNow);
+                        RunStatus.Current.SetGame(Role, "loading the colony");
+                        Console.WriteLine($"{Role}: RIMAPI answers after {ConsoleText.Duration(sinceLaunch.Elapsed.TotalSeconds)}; loading the colony...");
+                    }
+                }
             }
             catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException
                                           || (e is OperationCanceledException && !ct.IsCancellationRequested))
@@ -188,6 +213,12 @@ internal sealed partial class Peer : IDisposable
                 throw new SetupException(playing
                     ? $"The {Role} game did not reach a playing colony in {timeout.TotalMinutes:0} minutes. See {LogPath}"
                     : $"RIMAPI on the {Role} game did not answer in {timeout.TotalMinutes:0} minutes. See {LogPath}");
+            if (DateTime.UtcNow - reported >= StillLoading)
+            {
+                reported = DateTime.UtcNow;
+                Console.WriteLine($"{Role}: still loading after {ConsoleText.Duration(sinceLaunch.Elapsed.TotalSeconds)}"
+                    + (answered ? ", in the colony" : ", RIMAPI not answering yet") + "...");
+            }
             await Task.Delay(1000, ct);
         }
     }

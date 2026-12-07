@@ -30,6 +30,7 @@
     <EmbeddedResource Include="../../THIRD-PARTY-NOTICES.txt" LogicalName="THIRD-PARTY-NOTICES.txt" />
     <EmbeddedResource Include="../../LICENSE" LogicalName="LICENSE" />
     <EmbeddedResource Include="../../NOTICE" LogicalName="NOTICE" />
+    <EmbeddedResource Include="Dashboard.html" LogicalName="dashboard.html" />
     <EmbeddedResource Include="$(LiveTestsManifest)" LogicalName="livetests.json" Condition="'$(LiveTestsManifest)' != ''" />
     <EmbeddedResource Include="$(LiveTestsCasePack)/known-issues.json" LogicalName="casepack-known-issues.json"
                       Condition="'$(LiveTestsCasePack)' != '' and Exists('$(LiveTestsCasePack)/known-issues.json')" />

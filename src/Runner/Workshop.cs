@@ -73,6 +73,7 @@ internal sealed class SteamWorkshop(GameInstall game, string stateDir) : IWorksh
                 Console.WriteLine($"Downloading from the Steam Workshop: {string.Join(", ", pending.Values)}");
 
             var progressAt = DateTime.UtcNow;
+            var reportedAt = DateTime.UtcNow;
             ulong lastBytes = 0;
             while (pending.Count > 0)
             {
@@ -97,6 +98,11 @@ internal sealed class SteamWorkshop(GameInstall game, string stateDir) : IWorksh
                     bytes += api.DownloadedBytes(ugc, id);
                 }
                 if (bytes != lastBytes) (lastBytes, progressAt) = (bytes, DateTime.UtcNow);
+                if (pending.Count > 0 && DateTime.UtcNow - reportedAt >= TimeSpan.FromSeconds(10))
+                {
+                    reportedAt = DateTime.UtcNow;
+                    Console.WriteLine($"Steam Workshop: {bytes / 1048576.0:0.0} MB so far, {pending.Count} item{(pending.Count == 1 ? "" : "s")} to go...");
+                }
                 if (pending.Count > 0 && DateTime.UtcNow - progressAt > Stall)
                 {
                     foreach (var id in pending.Keys) failed[id] = $"the download made no progress for {Stall.TotalMinutes:0} minutes";

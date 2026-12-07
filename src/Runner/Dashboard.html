@@ -1,0 +1,345 @@
+<!doctype html>
+<!--
+  The live dashboard a runner serves with --port. It polls /api/status once a second and keeps the last state it got
+  after the runner stops. Self-contained: it loads nothing from the network.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live tests</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e3e6eb; --text: #1b1f24; --muted: #687280; --mono-bg: #f1f3f5;
+    --pass: #1a7f37; --pass-bg: #dafbe1; --fail: #cf222e; --fail-bg: #ffebe9; --blocked: #9a6700; --blocked-bg: #fff8c5;
+    --run: #0969da; --run-bg: #ddf4ff; --idle: #687280; --idle-bg: #eef0f3;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e6e9ed; --muted: #8b949e; --mono-bg: #11151a;
+      --pass: #3fb950; --pass-bg: #12301b; --fail: #f85149; --fail-bg: #3a1618; --blocked: #d29922; --blocked-bg: #332508;
+      --run: #58a6ff; --run-bg: #0c2d4d; --idle: #8b949e; --idle-bg: #22272e;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .spacer { flex: 1; }
+  .badge {
+    display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 650; font-size: 12px;
+    letter-spacing: .03em; white-space: nowrap;
+  }
+  .big { font-size: 14px; padding: 4px 14px; }
+  .s-PASS { color: var(--pass); background: var(--pass-bg); }
+  .s-FAIL, .s-ERROR, .s-SETUP-ERROR, .s-INTERRUPTED { color: var(--fail); background: var(--fail-bg); }
+  .s-BLOCKED { color: var(--blocked); background: var(--blocked-bg); }
+  .s-RUNNING { color: var(--run); background: var(--run-bg); }
+  .s-NOT-RUN { color: var(--idle); background: var(--idle-bg); }
+  .elapsed { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .phases { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 10px; padding: 0; list-style: none; }
+  .phases li {
+    padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); font-size: 12px;
+  }
+  .phases li.past { color: var(--text); }
+  .phases li.now { border-color: var(--run); color: var(--run); font-weight: 650; }
+  .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--idle-bg); margin-bottom: 6px; }
+  .bar span { display: block; height: 100%; }
+  .counts { color: var(--muted); font-size: 12px; margin-bottom: 18px; font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0;
+    padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 650;
+  }
+  .pad { padding: 12px 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 7px 14px; border-top: 1px solid var(--line); vertical-align: top; }
+  tr:first-child td { border-top: 0; }
+  td.id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: nowrap; color: var(--muted); }
+  td.st { white-space: nowrap; }
+  td.t { text-align: right; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .detail { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  .list { position: relative; }
+  .suites { max-height: min(70vh, 900px); overflow: auto; }
+  .follow {
+    position: absolute; right: 12px; bottom: 12px; z-index: 2; font: inherit; font-size: 12px; cursor: pointer;
+    padding: 4px 12px; border-radius: 999px; border: 1px solid var(--run); color: var(--run); background: var(--panel);
+    box-shadow: 0 2px 8px rgb(0 0 0 / .15);
+  }
+  .suite + .suite { border-top: 1px solid var(--line); }
+  .suite-head {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel);
+    border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; list-style: none;
+  }
+  .suite-head::-webkit-details-marker { display: none; }
+  details.suite > .suite-head { cursor: pointer; }
+  details.suite:not([open]) > .suite-head { border-bottom: 0; }
+  .chev { width: 10px; flex: none; color: var(--muted); transition: transform .15s; }
+  details.suite[open] > .suite-head .chev { transform: rotate(90deg); }
+  .suite-name { font-weight: 650; white-space: nowrap; }
+  .suite-desc { color: var(--muted); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .suite-count { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .s-WAITING { color: var(--idle); background: var(--idle-bg); }
+  tr.RUNNING td { background: color-mix(in srgb, var(--run-bg) 45%, transparent); }
+  .empty { color: var(--muted); padding: 12px 14px; }
+  .game { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); }
+  .game:first-of-type { border-top: 0; }
+  .game .role { font-weight: 600; }
+  .game .state { color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); flex: none; }
+  .dot.ready { background: var(--pass); }
+  .dot.loading { background: var(--run); animation: pulse 1.2s ease-in-out infinite; }
+  .dot.exited { background: var(--fail); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .result p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  .result .k { color: var(--muted); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  .errors { margin: 6px 0 0; padding: 0; list-style: none; }
+  .errors li { padding: 6px 8px; margin-bottom: 4px; border-radius: 6px; background: var(--fail-bg); }
+  .errors li.known { background: var(--idle-bg); }
+  a { color: var(--run); }
+  .output {
+    background: var(--mono-bg); max-height: 420px; overflow: auto; padding: 8px 0; margin: 0;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .output div { padding: 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .output .err { color: var(--fail); }
+  .output .t { color: var(--muted); user-select: none; display: inline-block; min-width: 7ch; margin-right: 1ch; }
+  #env-box summary { cursor: pointer; padding: 10px 14px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; font-weight: 650; }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; padding: 0 14px 12px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  footer { margin-top: 16px; color: var(--muted); font-size: 12px; }
+  footer .off { color: var(--fail); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="title">Live tests</h1>
+    <span class="spacer"></span>
+    <span class="elapsed" id="elapsed"></span>
+    <span class="badge big s-RUNNING" id="status">RUNNING</span>
+  </header>
+  <ol class="phases" id="phases"></ol>
+  <div class="bar" id="bar"></div>
+  <div class="counts" id="counts"></div>
+
+  <div class="grid">
+    <div class="col">
+      <section class="list">
+        <div class="suites" id="suites"><div class="empty">Starting…</div></div>
+        <button class="follow" id="follow" hidden title="Open the active suite and keep the running case in view">Follow</button>
+      </section>
+      <section>
+        <h2>Output</h2>
+        <div class="output" id="output"></div>
+      </section>
+    </div>
+    <div class="col">
+      <section class="result" id="result-box" hidden>
+        <h2>Result</h2>
+        <div class="pad" id="result"></div>
+      </section>
+      <section>
+        <h2>Games</h2>
+        <div id="games"><div class="empty">Not started yet.</div></div>
+      </section>
+      <section id="env-box" hidden>
+        <details>
+          <summary>Environment</summary>
+          <dl id="env"></dl>
+        </details>
+      </section>
+    </div>
+  </div>
+  <footer id="footer">Connecting…</footer>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const PHASE_NAMES = { setup: "Setup", games: "Starting games", cases: "Cases", teardown: "Cleanup", done: "Done" };
+  const COLORS = { PASS: "var(--pass)", FAIL: "var(--fail)", BLOCKED: "var(--blocked)", RUNNING: "var(--run)" };
+  let after = 0, last = null, lastOk = 0, stopped = false;
+  // Until the user scrolls, clicks or toggles in the list, the active suite opens, the others close, and the list keeps
+  // the running case in view. Touching it freezes the list as it is; Follow hands it back.
+  let following = true;
+  const opened = {};
+  const touch = () => {
+    if (!following) return;
+    following = false;
+    for (const d of $("suites").querySelectorAll("details.suite")) opened[d.dataset.name] = d.open;
+    $("follow").hidden = false;
+  };
+  for (const kind of ["wheel", "touchstart", "mousedown", "keydown"]) $("suites").addEventListener(kind, touch, { passive: true });
+  $("follow").addEventListener("click", () => {
+    following = true;
+    for (const k of Object.keys(opened)) delete opened[k];
+    $("follow").hidden = true;
+    if (last) render(last);
+  });
+
+  const el = (tag, props = {}, ...children) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === "class") node.className = v; else if (k === "text") node.textContent = v; else node.setAttribute(k, v);
+    }
+    for (const c of children) if (c != null) node.append(c);
+    return node;
+  };
+  const cls = s => "s-" + String(s).replace(/\s+/g, "-");
+  const badge = s => el("span", { class: "badge " + cls(s), text: s });
+  const dur = s => {
+    if (s == null) return "";
+    if (s < 60) return (s < 10 ? s.toFixed(1) : Math.round(s)) + "s";
+    return Math.floor(s / 60) + "m " + String(Math.floor(s % 60)).padStart(2, "0") + "s";
+  };
+
+  function render(d) {
+    document.title = (d.result ? d.result.status : "Running") + " · " + (d.name || "Live") + " tests"
+      + (d.suites.length === 1 ? " · " + d.suites[0].name : "");
+    $("title").textContent = (d.name || "") + " live tests";
+    $("elapsed").textContent = dur(d.elapsed_seconds);
+    const status = d.result ? d.result.status : "RUNNING";
+    $("status").className = "badge big " + cls(status);
+    $("status").textContent = status;
+
+    const now = d.phases.indexOf(d.phase);
+    $("phases").replaceChildren(...d.phases.map((p, i) =>
+      el("li", { class: i < now ? "past" : i === now ? "now" : "", text: PHASE_NAMES[p] || p })));
+
+    const cases = d.suites.flatMap(s => s.cases);
+    const total = cases.length, by = {};
+    for (const c of cases) by[c.status] = (by[c.status] || 0) + 1;
+    $("bar").replaceChildren(...["PASS", "BLOCKED", "FAIL", "RUNNING"].filter(s => by[s]).map(s =>
+      el("span", { style: `width:${100 * by[s] / total}%;background:${COLORS[s]}` })));
+    const finished = (by.PASS || 0) + (by.FAIL || 0) + (by.BLOCKED || 0);
+    $("counts").textContent = total ? `${finished} of ${total} cases finished` +
+      [["PASS", "passed"], ["FAIL", "failed"], ["BLOCKED", "blocked"]].filter(([s]) => by[s]).map(([s, w]) => ` · ${by[s]} ${w}`).join("") : "";
+
+    const list = $("suites"), scroll = list.scrollTop;
+    list.replaceChildren(...d.suites.map(suite => renderSuite(suite, d.suites.length > 1, d.done)));
+    list.scrollTop = scroll;
+    if (following) {
+      // The running case, or once nothing runs, the one that failed.
+      const row = list.querySelector("details[open] tr.RUNNING, div.suite tr.RUNNING")
+        || list.querySelector("details[open] tr.FAIL, div.suite tr.FAIL");
+      if (row) {
+        const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+        list.scrollTop = Math.max(0, top - (list.clientHeight - row.offsetHeight) / 2);
+      }
+    }
+
+    if (d.games.length) $("games").replaceChildren(...d.games.map(g => {
+      const kind = g.state === "ready" ? "ready" : g.state === "exited" ? "exited" : g.state === "stopped" ? "" : "loading";
+      return el("div", { class: "game" }, el("span", { class: "dot " + kind }), el("span", { class: "role", text: g.role }),
+        el("span", { class: "state", text: g.state === "ready" && g.ready_seconds != null ? `ready after ${dur(g.ready_seconds)}`
+          : g.state + (g.ready_seconds != null ? ` · was ready after ${dur(g.ready_seconds)}` : "") }));
+    }));
+
+    if (d.environment) {
+      $("env-box").hidden = false;
+      $("env").replaceChildren(...Object.entries(d.environment).flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })]));
+    }
+
+    const r = d.result;
+    $("result-box").hidden = !r;
+    if (r) {
+      const parts = [el("p", {}, badge(r.status), r.summary ? " " + r.summary : "")];
+      if (r.error) parts.push(el("p", { text: "Stopped: " + r.error }));
+      if (r.blocked) parts.push(el("p", { text: "Blocked: " + r.blocked }));
+      const errors = r.log_errors || [];
+      const unknown = errors.filter(e => !e.known_issue), known = errors.filter(e => e.known_issue);
+      if (unknown.length) parts.push(el("p", { class: "k", text: `Unexpected log errors (${unknown.length}), which fail the run:` }),
+        el("ul", { class: "errors" }, ...unknown.slice(0, 30).map(e => el("li", { class: "mono", text: `[${e.peer}] ${e.line}` }))));
+      if (known.length) parts.push(el("p", { class: "k", text: `Known issues seen: ${[...new Set(known.map(e => e.known_issue))].join(", ")}` }));
+      if (r.results_dir) parts.push(el("p", {}, el("span", { class: "k", text: "Results folder" }), el("br"), el("span", { class: "mono", text: r.results_dir })));
+      if (r.issue_url) parts.push(el("p", {}, el("a", { href: r.issue_url, target: "_blank", rel: "noopener", text: "Report this run on GitHub" }),
+        el("br"), el("span", { class: "k", text: "then drag report.zip from the results folder into the issue" })));
+      parts.push(el("p", { class: "k", text: "Exit code " + r.exit_code }));
+      $("result").replaceChildren(...parts);
+    }
+
+    if (d.lines.length) {
+      const out = $("output"), atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
+      for (const l of d.lines) {
+        out.append(el("div", { class: l.stream === "err" ? "err" : "" }, el("span", { class: "t", text: dur(l.seconds) }), l.text));
+        after = l.n;
+      }
+      while (out.childElementCount > 2000) out.firstChild.remove();
+      if (atBottom) out.scrollTop = out.scrollHeight;
+    }
+  }
+
+  // A suite's state from its cases.
+  function suiteStatus(cases, done) {
+    const has = s => cases.some(c => c.status === s);
+    if (has("FAIL")) return "FAIL";
+    if (has("RUNNING")) return "RUNNING";
+    const finished = cases.filter(c => c.status !== "NOT RUN");
+    if (!finished.length) return done ? "NOT RUN" : "WAITING";
+    if (finished.length < cases.length) return !done ? "RUNNING" : has("BLOCKED") ? "BLOCKED" : "NOT RUN";
+    return has("PASS") ? "PASS" : "BLOCKED";
+  }
+
+  function renderSuite(suite, collapsible, done) {
+    const status = suiteStatus(suite.cases, done);
+    const finished = suite.cases.filter(c => !["NOT RUN", "RUNNING"].includes(c.status)).length;
+    const head = [
+      collapsible ? el("span", { class: "chev", text: "▶" }) : null,
+      el("span", { class: "suite-name", text: suite.name }),
+      el("span", { class: "suite-desc", text: suite.description || "", title: suite.description || "" }),
+      suite.cases.length ? el("span", { class: "suite-count", text: `${finished}/${suite.cases.length}` }) : null,
+      badge(status),
+    ];
+    const body = suite.cases.length
+      ? el("table", {}, el("tbody", {}, ...suite.cases.map(c => el("tr", { class: c.status },
+          el("td", { class: "id", text: c.id }),
+          el("td", {}, c.name, c.detail ? el("div", { class: "detail", text: c.detail }) : null),
+          el("td", { class: "st" }, badge(c.status)),
+          el("td", { class: "t", text: c.seconds ? dur(c.seconds) : "" })))))
+      : el("div", { class: "empty", text: done ? "Not run." : "Cases start once the games are ready." });
+    if (!collapsible) return el("div", { class: "suite" }, el("div", { class: "suite-head" }, ...head), body);
+    const details = el("details", { class: "suite", "data-name": suite.name }, el("summary", { class: "suite-head" }, ...head), body);
+    // Following: open the active suite; once the run is over, the ones that failed.
+    details.open = following || !(suite.name in opened) ? status === "RUNNING" || (done && status === "FAIL") : opened[suite.name];
+    details.firstChild.addEventListener("click", () => { touch(); opened[suite.name] = !details.open; });
+    return details;
+  }
+
+  function footer() {
+    const f = $("footer");
+    if (stopped && last && last.done) f.replaceChildren("The run is over; the runner has stopped serving this page.");
+    else if (stopped || (lastOk && Date.now() - lastOk > 5000))
+      f.replaceChildren(el("span", { class: "off", text: "Lost the runner" }), last ? " · showing the last state" : "");
+    else if (lastOk) f.textContent = "Live · updates every second";
+  }
+
+  async function poll() {
+    try {
+      const response = await fetch("/api/status?after=" + after, { cache: "no-store" });
+      if (!response.ok) throw new Error(response.status);
+      last = await response.json();
+      lastOk = Date.now();
+      stopped = false;
+      render(last);
+    } catch {
+      if (last && last.done) stopped = true;
+    }
+    footer();
+    if (!(stopped && last && last.done)) setTimeout(poll, 1000);
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

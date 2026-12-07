@@ -122,9 +122,19 @@ To update, change `LiveTestsHarnessCommit` and `LiveTestsHarnessVersion`, and co
 ## The runner
 
 ```
-<executable> [--suite <name>] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]... [--keep-open]
+<executable> [--suite <name>] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]... [--keep-open] [--port <n>]
 <executable> cleanup
 ```
+
+It prints each step as it goes: the mods it finds or downloads, each game's loading every 30 seconds until it is
+ready, and each case with its number, result and time. At a console a case's result ends its own line; when the
+output is redirected, every line is complete as it is written, so a script or agent reading it line by line sees a case
+start.
+
+`--port <n>` also serves a live dashboard of the run at `http://127.0.0.1:<n>/` (`http://localhost:<n>/` on Windows),
+on this machine only: the phase, each game, each case with the running one's time, everything the run printed, and the
+result. The page opens in the browser unless the output is redirected or `--no-open` is given; `/api/status` returns
+the same state as JSON. The server stops with the runner, and an open page keeps the last state it got.
 
 It finds RimWorld through Steam, or `--game`. Every change outside its work folder is journaled before it is made,
 and undone at the end of the run, on Ctrl+C or a closed window, on the next start, or by `cleanup`:

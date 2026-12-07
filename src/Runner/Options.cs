@@ -25,7 +25,9 @@ internal sealed class Options
           --test-mod <dir>       test mod folder (default: the one built into this program)
           --work-dir <dir>       where downloads, state and results go (default: a per-user folder)
           --keep-open            leave the games running afterwards; run `{exe} cleanup` when done
-          --no-open              do not open the results folder at the end (never opened when output is redirected)
+          --no-open              do not open the dashboard or the results folder (never opened when output is
+                                 redirected)
+          --port <n>             serve a live dashboard of the run at http://localhost:<n>/ while it runs
           --verbose              show stack traces for unexpected errors
 
         Build commands:
@@ -44,6 +46,7 @@ internal sealed class Options
     public string? WorkDir { get; private set; }
     public string? Out { get; private set; }
     public string? PackageId { get; private set; }
+    public int? Port { get; private set; }
     public bool KeepOpen { get; private set; }
     public bool NoOpen { get; private set; }
     public bool Verbose { get; private set; }
@@ -65,6 +68,10 @@ internal sealed class Options
                 case "--mod": o.Mods.Add(Value()); break;
                 case "--work-dir": o.WorkDir = Value(); break;
                 case "--out": o.Out = Value(); break;
+                case "--port":
+                    o.Port = int.TryParse(Value(), out var port) && port is > 0 and < 65536 ? port
+                        : throw new SetupException($"--port needs a port number from 1 to 65535, not {args[i]}");
+                    break;
                 case "--keep-open": o.KeepOpen = true; break;
                 case "--no-open": o.NoOpen = true; break;
                 case "--verbose": o.Verbose = true; break;

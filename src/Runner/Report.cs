@@ -27,6 +27,12 @@ internal sealed class Report
     public string? Blocked { get; set; }
     public double Seconds { get; set; }
 
+    /// <summary>How many cases ended which way, such as "15 passed, 2 blocked"; empty before any case.</summary>
+    public string Summary() => string.Join(", ",
+        new[] { ("PASS", "passed"), ("FAIL", "failed"), ("BLOCKED", "blocked"), ("NOT RUN", "not run") }
+            .Select(s => (Count: Cases.Count(c => c.Status == s.Item1), Word: s.Item2))
+            .Where(s => s.Count > 0).Select(s => $"{s.Count} {s.Word}"));
+
     public bool HasUnknownErrors => LogErrors.Any(e => e.Known == null);
 
     public string Status =>
