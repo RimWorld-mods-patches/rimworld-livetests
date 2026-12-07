@@ -272,6 +272,11 @@ internal sealed class Bundle(string dir)
 internal sealed class ModResolver(Manifest manifest, IReadOnlyList<ModFolder> explicitMods, Bundle? bundle, string cacheDir,
     HttpClient? http, GameInstall game, IWorkshop? workshop = null)
 {
+    private readonly HashSet<string> downloaded = [];
+
+    /// <summary>Whether this run downloaded the mod from the Steam Workshop.</summary>
+    public bool Downloaded(ModFolder mod) => downloaded.Contains(mod.Path);
+
     public async Task<ModFolder> ResolveAsync(ModRequirement required, CancellationToken ct) =>
         (await ResolveAsync([required], ct))[0];
 
@@ -302,7 +307,9 @@ internal sealed class ModResolver(Manifest manifest, IReadOnlyList<ModFolder> ex
         {
             var result = await workshop.DownloadAsync(
                 downloadable.Select(i => (requirements[i].WorkshopId!.Value, requirements[i].Name)).DistinctBy(item => item.Item1).ToList(), ct);
-            installed = Installed().Concat(result.Folders.Values.Select(ModFolder.Read).OfType<ModFolder>()).DistinctBy(m => m.Path).ToList();
+            var fetched = result.Folders.Values.Select(ModFolder.Read).OfType<ModFolder>().ToList();
+            downloaded.UnionWith(fetched.Select(m => m.Path));
+            installed = fetched.Concat(Installed()).DistinctBy(m => m.Path).ToList();
             foreach (var i in downloadable)
             {
                 if ((resolved[i] = FromInstalled(installed, requirements[i], out var why)) != null)

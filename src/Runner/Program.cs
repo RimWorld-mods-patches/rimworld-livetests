@@ -222,6 +222,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             // Where each mod came from, so a run against a floating pin can be repeated with the same build.
             string Source(ModFolder m) =>
                 explicitMods.Any(e => FsLinks.SamePath(e.Path, m.Path)) ? "--mod folder"
+                : resolver.Downloaded(m) ? "downloaded from the Steam Workshop"
                 : Downloads.Describe(m) ?? (bundle != null && m.Path.StartsWith(bundle.Dir) ? "bundled" : "installed");
             var loaded = mods.Concat([rimApi, debugActions]).Concat(harmony == null ? [] : [harmony]);
             report = new Report

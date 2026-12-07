@@ -57,7 +57,7 @@ internal sealed class SteamWorkshop(GameInstall game, string stateDir) : IWorksh
         {
             Environment.CurrentDirectory = cwd;
         }
-        if (error != null) return FailAll($"Steam is not available ({error}); start Steam and sign in");
+        if (error != null) return FailAll($"Steam is not available; start Steam and sign in. Steam said: {error}");
 
         try
         {
@@ -174,7 +174,7 @@ internal sealed class SteamWorkshop(GameInstall game, string stateDir) : IWorksh
         {
             var error = new byte[1024];
             var result = init(error);
-            return result == 0 ? null : $"{Text(error)} (code {result})".Trim();
+            return result == 0 ? null : Text(error).Trim() is { Length: > 0 } text ? text : $"error {result}";
         }
 
         public IntPtr Ugc() => ugc();

@@ -15,7 +15,7 @@ internal sealed class CaseResult(string id, string name)
 }
 
 /// <param name="Source">
-/// Where a tester gets it, shown when it is missing. A Steam Workshop page also lets the runner download a missing mod.
+/// Where a tester gets it, shown when it is missing. A Steam Workshop page in it also lets the runner download a missing mod.
 /// </param>
 /// <param name="AnyGameVersion">
 /// Takes an installed copy whose About.xml does not list this game version, as RimWorld itself loads it with a warning:
@@ -24,7 +24,7 @@ internal sealed class CaseResult(string id, string name)
 internal sealed record ModRequirement(string PackageId, string Name, string Source, bool AnyGameVersion = false)
 {
     public ulong? WorkshopId =>
-        Regex.Match(Source, @"^https://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/\?(?:.*&)?id=(\d+)") is { Success: true } m
+        Regex.Match(Source, @"https://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/\?(?:\S*?&)?id=(\d+)") is { Success: true } m
             ? ulong.Parse(m.Groups[1].Value)
             : null;
 }

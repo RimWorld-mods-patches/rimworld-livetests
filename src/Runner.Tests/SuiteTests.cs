@@ -174,6 +174,8 @@ public class SuiteTests
         Assert.That(new ModRequirement("a", "A", Workshop + "123").WorkshopId, Is.EqualTo(123UL));
         Assert.That(new ModRequirement("a", "A", "https://steamcommunity.com/workshop/filedetails/?searchtext=&id=45").WorkshopId,
             Is.EqualTo(45UL));
+        Assert.That(new ModRequirement("a", "A", "1.7: " + Workshop + "3512466087 (source: https://github.com/pkp24/QualityBuilder)")
+            .WorkshopId, Is.EqualTo(3512466087UL));
         Assert.That(new ModRequirement("a", "A", "https://github.com/owner/a").WorkshopId, Is.Null);
         Assert.That(new ModRequirement("a", "A", "pinned").WorkshopId, Is.Null);
     }
@@ -191,6 +193,7 @@ public class SuiteTests
 
         Assert.That(mods.Select(m => m.PackageId), Is.EqualTo(new[] { "a", "b", "c" }));
         Assert.That(mods[0].Path, Does.StartWith(downloads));
+        Assert.That(mods.Select(resolver.Downloaded), Is.EqualTo(new[] { true, false, true }));
         Assert.That(workshop.Asked, Is.EqualTo(new[] { 1UL, 3UL }), "an installed mod is not downloaded");
     }
 
