@@ -41,6 +41,8 @@ internal sealed class RunStatus
         public string Name { get; } = name;
         public string Description { get; } = description;
         public IReadOnlyList<CaseResult> Cases { get; set; } = [];
+        public string? Status { get; set; }
+        public string? Detail { get; set; }
     }
 
     /// <summary>What is tested, as the repo's manifest names it.</summary>
@@ -65,6 +67,20 @@ internal sealed class RunStatus
     public void SetPhase(string value)
     {
         lock (gate) phase = value;
+    }
+
+    /// <summary>Forgets the last suite's games before the next suite starts its own.</summary>
+    public void ResetGames()
+    {
+        lock (gate) games.Clear();
+    }
+
+    /// <summary>How a suite ended, with why it stopped, if it did.</summary>
+    public void SuiteFinished(string suite, string result, string? detail)
+    {
+        lock (gate)
+            if (suites.FirstOrDefault(s => s.Name == suite) is { } state)
+                (state.Status, state.Detail) = (result, detail);
     }
 
     public void SetGame(string role, string state, double? readySeconds = null)
@@ -102,19 +118,28 @@ internal sealed class RunStatus
         lock (gate) (running, runningFor) = (null, null);
     }
 
-    public void Finish(Report report, string? reportZip, string? issueUrl, int exitCode)
+    public void Finish(Report report, string? reportZip, string? issueUrl, int exitCode) =>
+        Finish(report.Status, report.Summary(), report.Error, report.Blocked, report.RunDir, reportZip, issueUrl,
+            report.LogErrors, report.Seconds, exitCode);
+
+    public void Finish(SuitesReport report, string? reportZip, string? issueUrl) =>
+        Finish(report.Status, $"{report.Summary()} of {report.Suites.Count} suites", null, null, report.RunDir, reportZip, issueUrl,
+            report.LogErrors, report.Seconds, report.ExitCode);
+
+    private void Finish(string status, string summary, string? error, string? blocked, string resultsDir, string? reportZip,
+        string? issueUrl, IEnumerable<LogError> logErrors, double totalSeconds, int exitCode)
     {
         var json = new JsonObject
         {
-            ["status"] = report.Status, ["summary"] = report.Summary(), ["exit_code"] = exitCode,
-            ["error"] = report.Error, ["blocked"] = report.Blocked,
-            ["results_dir"] = report.RunDir, ["report_zip"] = reportZip, ["issue_url"] = issueUrl,
-            ["log_errors"] = new JsonArray(report.LogErrors.Select(e => (JsonNode)new JsonObject
+            ["status"] = status, ["summary"] = summary, ["exit_code"] = exitCode,
+            ["error"] = error, ["blocked"] = blocked,
+            ["results_dir"] = resultsDir, ["report_zip"] = reportZip, ["issue_url"] = issueUrl,
+            ["log_errors"] = new JsonArray(logErrors.Select(e => (JsonNode)new JsonObject
             {
                 ["peer"] = e.Peer, ["line"] = e.Line, ["known_issue"] = e.Known?.Id,
             }).ToArray()),
         };
-        lock (gate) (result, phase, seconds, running) = (json, "done", report.Seconds, null);
+        lock (gate) (result, phase, seconds, running) = (json, "done", totalSeconds, null);
     }
 
     /// <summary>Ends a run that stopped before it had a report. Returns the exit code.</summary>
@@ -164,7 +189,7 @@ internal sealed class RunStatus
                 }).ToArray()),
                 ["suites"] = new JsonArray(suites.Select(s => (JsonNode)new JsonObject
                 {
-                    ["name"] = s.Name, ["description"] = s.Description,
+                    ["name"] = s.Name, ["description"] = s.Description, ["status"] = s.Status, ["detail"] = s.Detail,
                     ["cases"] = new JsonArray(s.Cases.Select(c => (JsonNode)new JsonObject
                     {
                         ["id"] = c.Id, ["name"] = c.Name,

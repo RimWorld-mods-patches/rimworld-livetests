@@ -89,6 +89,8 @@
   .suite-desc { color: var(--muted); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .suite-count { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .s-WAITING { color: var(--idle); background: var(--idle-bg); }
+  .s-STARTING { color: var(--run); background: var(--run-bg); }
+  .suite-detail { padding: 8px 14px; font-size: 12px; color: var(--fail); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   tr.RUNNING td { background: color-mix(in srgb, var(--run-bg) 45%, transparent); }
   .empty { color: var(--muted); padding: 12px 14px; }
   .game { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); }
@@ -227,11 +229,15 @@
       [["PASS", "passed"], ["FAIL", "failed"], ["BLOCKED", "blocked"]].filter(([s]) => by[s]).map(([s, w]) => ` · ${by[s]} ${w}`).join("") : "";
 
     const list = $("suites"), scroll = list.scrollTop;
-    list.replaceChildren(...d.suites.map(suite => renderSuite(suite, d.suites.length > 1, d.done)));
+    // The suite that runs now: the first without a result.
+    const active = d.done ? null : d.suites.find(s => !s.status);
+    list.replaceChildren(...d.suites.map(suite => renderSuite(suite, d.suites.length > 1, d.done, suite === active)));
     list.scrollTop = scroll;
     if (following) {
       // The running case, or once nothing runs, the one that failed.
+      // The running case; while its games start, the active suite; once nothing runs, the case that failed.
       const row = list.querySelector("details[open] tr.RUNNING, div.suite tr.RUNNING")
+        || list.querySelector(".suite.active")
         || list.querySelector("details[open] tr.FAIL, div.suite tr.FAIL");
       if (row) {
         const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
@@ -280,19 +286,20 @@
     }
   }
 
-  // A suite's state from its cases.
-  function suiteStatus(cases, done) {
-    const has = s => cases.some(c => c.status === s);
+  // A suite's state: its result once it has one, otherwise from its cases.
+  function suiteStatus(suite, done, active) {
+    if (suite.status) return suite.status;
+    const cases = suite.cases, has = s => cases.some(c => c.status === s);
     if (has("FAIL")) return "FAIL";
     if (has("RUNNING")) return "RUNNING";
     const finished = cases.filter(c => c.status !== "NOT RUN");
-    if (!finished.length) return done ? "NOT RUN" : "WAITING";
+    if (!finished.length) return done ? "NOT RUN" : active ? "STARTING" : "WAITING";
     if (finished.length < cases.length) return !done ? "RUNNING" : has("BLOCKED") ? "BLOCKED" : "NOT RUN";
     return has("PASS") ? "PASS" : "BLOCKED";
   }
 
-  function renderSuite(suite, collapsible, done) {
-    const status = suiteStatus(suite.cases, done);
+  function renderSuite(suite, collapsible, done, active) {
+    const status = suiteStatus(suite, done, active);
     const finished = suite.cases.filter(c => !["NOT RUN", "RUNNING"].includes(c.status)).length;
     const head = [
       collapsible ? el("span", { class: "chev", text: "▶" }) : null,
@@ -301,17 +308,22 @@
       suite.cases.length ? el("span", { class: "suite-count", text: `${finished}/${suite.cases.length}` }) : null,
       badge(status),
     ];
-    const body = suite.cases.length
+    const detail = suite.detail && status !== "PASS" ? el("div", { class: "suite-detail", text: suite.detail }) : null;
+    const table = suite.cases.length
       ? el("table", {}, el("tbody", {}, ...suite.cases.map(c => el("tr", { class: c.status },
           el("td", { class: "id", text: c.id }),
           el("td", {}, c.name, c.detail ? el("div", { class: "detail", text: c.detail }) : null),
           el("td", { class: "st" }, badge(c.status)),
           el("td", { class: "t", text: c.seconds ? dur(c.seconds) : "" })))))
-      : el("div", { class: "empty", text: done ? "Not run." : "Cases start once the games are ready." });
+      : detail ? null
+      : el("div", { class: "empty", text: done ? "Not run." : active ? "Cases start once the games are ready." : "Waits for the suites before it." });
+    const body = el("div", {}, detail, table);
     if (!collapsible) return el("div", { class: "suite" }, el("div", { class: "suite-head" }, ...head), body);
-    const details = el("details", { class: "suite", "data-name": suite.name }, el("summary", { class: "suite-head" }, ...head), body);
+    const details = el("details", { class: "suite" + (active ? " active" : ""), "data-name": suite.name }, el("summary", { class: "suite-head" }, ...head), body);
     // Following: open the active suite; once the run is over, the ones that failed.
-    details.open = following || !(suite.name in opened) ? status === "RUNNING" || (done && status === "FAIL") : opened[suite.name];
+    details.open = following || !(suite.name in opened)
+      ? active || (done && ["FAIL", "SETUP ERROR"].includes(status))
+      : opened[suite.name];
     details.firstChild.addEventListener("click", () => { touch(); opened[suite.name] = !details.open; });
     return details;
   }
