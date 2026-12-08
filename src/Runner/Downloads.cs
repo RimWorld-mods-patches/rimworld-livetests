@@ -211,6 +211,7 @@ internal sealed class Bundle(string dir)
         var dir = Path.Combine(root, hash);
         if (!Directory.Exists(dir))
         {
+            Console.WriteLine("Unpacking the mods this runner carries...");
             var temp = dir + ".partial";
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
             using (var archive = new ZipArchive(new MemoryStream(bytes)))

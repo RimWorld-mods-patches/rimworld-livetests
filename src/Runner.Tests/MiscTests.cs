@@ -71,7 +71,7 @@ public class MiscTests
     public void ModsKeepTheirOrderAndUnknownSuitesAreRejected()
     {
         // The harness alone has no suites: a case pack adds them.
-        Assert.That(Options.Parse([]).Suite, Is.Null);
+        Assert.That(Options.Parse([]).SuiteNames, Is.Empty);
         var o = Options.Parse(["--mod", "a", "--mod", "b"]);
         Assert.That(o.Mods, Is.EqualTo(new[] { "a", "b" }));
         Assert.Throws<SetupException>(() => Options.Parse(["--suite", "everything"]));

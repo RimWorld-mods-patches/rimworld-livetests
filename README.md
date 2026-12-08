@@ -122,9 +122,30 @@ To update, change `LiveTestsHarnessCommit` and `LiveTestsHarnessVersion`, and co
 ## The runner
 
 ```
-<executable> [--suite <name>] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]... [--keep-open]
+<executable> [--suite <name>[,<name>...]|all] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]... [--keep-open] [--port <n>]
 <executable> cleanup
 ```
+
+`--suite` takes several suites, separated by commas or with `--suite` repeated, or `all`. They run one after another,
+each with its own mods and games: the runner stages a suite's mods, starts its games, runs its cases, then stops the
+games and puts the Mods folder back before the next suite. A suite that fails, that cannot be set up, such as for a mod
+the tester does not have, or that stops with an unexpected error (ERROR) does not stop the next. Each suite writes its
+report into a folder of its own in the run's results, and the run's own report.md, report.json and report.zip hold them
+all. The run takes the worst result: INTERRUPTED, then FAIL or ERROR, then a suite not set up (exit code 2), then
+BLOCKED, else PASS. With one suite the results look as they always did. `--keep-open` works with one suite only.
+
+It prints each step as it goes: the mods it finds or downloads, each game's loading every 30 seconds until it is
+ready, and each case with its number, result and time. At a console a case's result ends its own line; when the
+output is redirected, every line is complete as it is written, so a script or agent reading it line by line sees a case
+start.
+
+`--port <n>` also serves a live dashboard of the run at `http://127.0.0.1:<n>/` (`http://localhost:<n>/` on Windows),
+on this machine only: the phase, each game, each suite with its cases and the running one's time, everything the run
+printed, and the result. With several suites, each can be folded; until you scroll or click the list, it opens the
+active suite and keeps the running case in view. The runner prints the link and opens no browser tab, nor the issue
+link at the end; an agent that drives a run shows the page if it wants to. `/api/status` returns the same state as
+JSON. The server stops with the runner, and an open page keeps the last state it got; it reloads when a new run serves
+the same port, so a page left open follows run after run.
 
 It finds RimWorld through Steam, or `--game`. Every change outside its work folder is journaled before it is made,
 and undone at the end of the run, on Ctrl+C or a closed window, on the next start, or by `cleanup`:

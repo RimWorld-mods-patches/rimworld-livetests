@@ -27,6 +27,12 @@ internal sealed class Report
     public string? Blocked { get; set; }
     public double Seconds { get; set; }
 
+    /// <summary>How many cases ended which way, such as "15 passed, 2 blocked"; empty before any case.</summary>
+    public string Summary() => string.Join(", ",
+        new[] { ("PASS", "passed"), ("FAIL", "failed"), ("BLOCKED", "blocked"), ("NOT RUN", "not run") }
+            .Select(s => (Count: Cases.Count(c => c.Status == s.Item1), Word: s.Item2))
+            .Where(s => s.Count > 0).Select(s => $"{s.Count} {s.Word}"));
+
     public bool HasUnknownErrors => LogErrors.Any(e => e.Known == null);
 
     public string Status =>
@@ -42,10 +48,12 @@ internal sealed class Report
                 LogErrors.Add(new LogError(peer.Role, line, KnownIssue.Match(known, line)));
     }
 
-    public string Markdown()
+    public string Markdown() => $"# {Name} live tests: {Status}\n\n" + Body();
+
+    /// <summary>The report without its title: the cases, why the batch stopped, log errors and the environment.</summary>
+    public string Body()
     {
         var md = new StringBuilder();
-        md.AppendLine($"# {Name} live tests: {Status}").AppendLine();
         md.Append(CaseTable()).AppendLine();
         if (Error != null) md.AppendLine("**Stopped:** " + Error).AppendLine();
         if (Blocked != null) md.AppendLine("**Stopped, blocked:** " + Blocked).AppendLine();
@@ -63,7 +71,7 @@ internal sealed class Report
         return md.ToString();
     }
 
-    private string CaseTable()
+    public string CaseTable()
     {
         var md = new StringBuilder("| Case | Result | Time | Description |\n|---|---|---|---|\n");
         foreach (var c in Cases)
@@ -71,13 +79,13 @@ internal sealed class Report
         return md.ToString();
     }
 
-    private static string Cell(string text)
+    public static string Cell(string text)
     {
         text = text.Replace("|", "\\|").Replace("\n", " ");
         return text.Length > 300 ? text[..300] + "…" : text;
     }
 
-    private string EnvironmentTable()
+    public string EnvironmentTable()
     {
         var md = new StringBuilder("| Environment | |\n|---|---|\n");
         foreach (var (key, value) in Environment) md.AppendLine($"| {key} | {value} |");
@@ -111,22 +119,29 @@ internal sealed class Report
             scrubber.Apply(Json().ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true })));
         var zipPath = Path.Combine(RunDir, "report.zip");
         using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
-        void Add(string file, string name)
-        {
-            if (!File.Exists(file)) return;
-            var entry = zip.CreateEntry(name);
-            using var writer = new StreamWriter(entry.Open());
-            using var reader = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            writer.Write(scrubber.Apply(new StreamReader(reader).ReadToEnd()));
-        }
-        Add(Path.Combine(RunDir, "report.md"), "report.md");
-        Add(Path.Combine(RunDir, "report.json"), "report.json");
+        AddFiles(zip, scrubber, peers, "");
+        return zipPath;
+    }
+
+    /// <summary>Puts report.md/json, each game's log and its mod list into a zip, under <paramref name="prefix"/>.</summary>
+    public void AddFiles(ZipArchive zip, Scrubber scrubber, IEnumerable<Peer> peers, string prefix)
+    {
+        AddScrubbed(zip, scrubber, Path.Combine(RunDir, "report.md"), prefix + "report.md");
+        AddScrubbed(zip, scrubber, Path.Combine(RunDir, "report.json"), prefix + "report.json");
         foreach (var peer in peers)
         {
-            Add(peer.LogPath, peer.Role + ".log");
-            Add(Path.Combine(peer.Profile, "Config", "ModsConfig.xml"), peer.Role + "-ModsConfig.xml");
+            AddScrubbed(zip, scrubber, peer.LogPath, prefix + peer.Role + ".log");
+            AddScrubbed(zip, scrubber, Path.Combine(peer.Profile, "Config", "ModsConfig.xml"), prefix + peer.Role + "-ModsConfig.xml");
         }
-        return zipPath;
+    }
+
+    public static void AddScrubbed(ZipArchive zip, Scrubber scrubber, string file, string name)
+    {
+        if (!File.Exists(file)) return;
+        var entry = zip.CreateEntry(name);
+        using var writer = new StreamWriter(entry.Open());
+        using var reader = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        writer.Write(scrubber.Apply(new StreamReader(reader).ReadToEnd()));
     }
 
     /// <summary>A prefilled "new issue" link, if the repo takes reports; the body stays well under browsers' URL limits.</summary>

@@ -63,6 +63,9 @@ public static class Program
         using var sighup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnSignal);
 
         var workDir = Path.GetFullPath(options.WorkDir ?? DefaultWorkDir);
+        var status = RunStatus.Current;
+        var (stdout, stderr) = (Console.Out, Console.Error);
+        Dashboard? dashboard = null;
         try
         {
             switch (options.Command)
@@ -75,7 +78,10 @@ public static class Program
                     Console.WriteLine(await FetchAsync(options, workDir, cts.Token));
                     return ExitCodes.Pass;
             }
-            using var _ = AcquireLock(workDir);
+            using var runLock = AcquireLock(workDir);
+            // Every line from here on also goes to the dashboard.
+            Console.SetOut(new ConsoleTee(stdout, status, "out"));
+            Console.SetError(new ConsoleTee(stderr, status, "err"));
             var journal = new Journal(Path.Combine(workDir, "state", "journal.json"), Console.Out);
             // Undo whatever a crashed or killed run left behind before touching anything.
             journal.Replay();
@@ -88,22 +94,34 @@ public static class Program
                 Console.WriteLine("Clean.");
                 return ExitCodes.Pass;
             }
+            if (options.Port is { } port)
+            {
+                dashboard = Dashboard.Start(port, status);
+                // A link only: the runner opens no browser tab. A person clicks it; an agent decides whether to show it.
+                Console.WriteLine($"Dashboard: {dashboard.Url}");
+            }
             return await new Run(options, workDir, journal).ExecuteAsync(cts.Token);
         }
         catch (SetupException e)
         {
             Console.Error.WriteLine("Setup error: " + e.Message);
-            return ExitCodes.Setup;
+            return status.Abort("SETUP ERROR", e.Message, ExitCodes.Setup);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             Console.Error.WriteLine("Interrupted.");
-            return ExitCodes.Interrupted;
+            return status.Abort("INTERRUPTED", "Interrupted.", ExitCodes.Interrupted);
         }
         catch (Exception e)
         {
             Console.Error.WriteLine("Unexpected error: " + (options.Verbose ? e.ToString() : e.Message + " (use --verbose for details)"));
-            return ExitCodes.Fail;
+            return status.Abort("ERROR", e.Message, ExitCodes.Fail);
+        }
+        finally
+        {
+            if (dashboard != null) await dashboard.DisposeAsync();
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
         }
     }
 
@@ -160,7 +178,13 @@ public static class Program
 
 internal sealed class Run(Options options, string workDir, Journal journal)
 {
+    private readonly RunStatus status = RunStatus.Current;
+
     private static readonly string[] DlcOrder = ["royalty", "ideology", "biotech", "anomaly", "odyssey"];
+
+    /// <summary>What every suite of a run shares: the game, its DLC, and the mods this runner carries or was given.</summary>
+    private sealed record Shared(Manifest Manifest, GameInstall Game, IReadOnlyList<ModFolder> Dlc, Bundle? Bundle,
+        IReadOnlyList<ModFolder> ExplicitMods, ModFolder TestMod, ModResolver Resolver);
 
     public async Task<int> ExecuteAsync(CancellationToken ct)
     {
@@ -169,16 +193,154 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         var game = GameInstall.Locate(options.Game);
         var dlc = options.SelectDlc(game.Dlc)
             .OrderBy(d => Array.IndexOf(DlcOrder, d.PackageId.Split('.').Last()) is var i && i < 0 ? 99 : i).ToList();
+        var definitions = options.SelectSuites(Suites.All);
+        status.Describe(manifest.Name);
+        foreach (var definition in definitions) status.AddSuite(definition.Name, definition.Description);
+        var dlcText = dlc.Count == 0 ? "no DLC" : "DLC " + string.Join(", ", dlc.Select(d => d.FolderName));
+        Console.WriteLine(definitions.Count == 1
+            ? $"{manifest.Name} live tests, suite {definitions[0].Name}: RimWorld {game.Version}, {dlcText}"
+            : $"{manifest.Name} live tests, {definitions.Count} suites ({string.Join(", ", definitions.Select(d => d.Name))}): "
+                + $"RimWorld {game.Version}, {dlcText}");
         var bundle = Bundle.Extract(workDir);
-        var suiteDefinition = options.Suite == null ? Suites.Default : Suites.Get(options.Suite);
         var explicitMods = Program.ReadMods(options.Mods);
         var testMod = options.TestMod != null ? Program.RequireMod(options.TestMod, "--test-mod")
             : bundle?.Find(Manifest.TestModId) ?? throw new SetupException("This build has no bundled test mod. Pass --test-mod <folder>.");
-        suiteDefinition.Preflight();
 
         using var http = Program.CreateHttp();
         var resolver = new ModResolver(manifest, explicitMods, bundle, Path.Combine(workDir, "cache"), http, game,
             new SteamWorkshop(game, Path.Combine(workDir, "state", "steam")));
+        var shared = new Shared(manifest, game, dlc, bundle, explicitMods, testMod, resolver);
+
+        var runDir = Path.Combine(workDir, "results", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        Directory.CreateDirectory(runDir);
+        status.SetResultsDir(runDir);
+        Console.WriteLine($"Results and game logs go to {runDir}");
+
+        return definitions.Count == 1
+            ? await RunOneAsync(shared, definitions[0], runDir, ct)
+            : await RunSeveralAsync(shared, definitions, runDir, started, ct);
+    }
+
+    /// <summary>One suite, its report in the run's folder.</summary>
+    private async Task<int> RunOneAsync(Shared shared, SuiteDefinition definition, string runDir, CancellationToken ct)
+    {
+        var (report, zip, _) = await RunSuiteAsync(shared, definition, runDir, ct);
+        status.SuiteFinished(definition.Name, report.Status, report.Error ?? report.Blocked);
+        Console.WriteLine();
+        Console.WriteLine($"Result: {report.Status} ({report.Summary()}{(report.Summary() == "" ? "" : ", ")}{ConsoleText.Duration(report.Seconds)})");
+        if (report.Error != null) Console.WriteLine(report.Error);
+        if (report.Blocked != null) Console.WriteLine(report.Blocked);
+        var issueUrl = Conclude(report.LogErrors, runDir, zip, report.IssueUrl());
+        var code = report.Status switch
+        {
+            "PASS" => ExitCodes.Pass,
+            "INTERRUPTED" => ExitCodes.Interrupted,
+            "BLOCKED" => ExitCodes.Blocked,
+            _ => ExitCodes.Fail,
+        };
+        status.Finish(report, zip, issueUrl, code);
+        return code;
+    }
+
+    /// <summary>
+    /// Suites one after another, each in a folder of its own with its own games. A suite that fails or cannot be set
+    /// up, such as for a missing mod, does not stop the next; an interruption stops the run.
+    /// </summary>
+    private async Task<int> RunSeveralAsync(Shared shared, IReadOnlyList<SuiteDefinition> definitions, string runDir,
+        Stopwatch started, CancellationToken ct)
+    {
+        var outcomes = new List<SuiteOutcome>();
+        for (var i = 0; i < definitions.Count; i++)
+        {
+            var definition = definitions[i];
+            SuiteOutcome outcome;
+            if (ct.IsCancellationRequested)
+                outcome = new SuiteOutcome(definition.Name, "NOT RUN", "The run was interrupted before this suite.", null, 0);
+            else
+            {
+                Console.WriteLine();
+                Console.WriteLine($"Suite {i + 1} of {definitions.Count}: {definition.Name}"
+                    + (definition.Description == "" ? "" : $" ({definition.Description})"));
+                var watch = Stopwatch.StartNew();
+                try
+                {
+                    var run = await RunSuiteAsync(shared, definition, Path.Combine(runDir, definition.Name), ct);
+                    var report = run.Report;
+                    outcome = new SuiteOutcome(definition.Name, report.Status, report.Error ?? report.Blocked, run, report.Seconds);
+                    Console.WriteLine($"{definition.Name}: {report.Status} ({report.Summary()}{(report.Summary() == "" ? "" : ", ")}"
+                        + $"{ConsoleText.Duration(report.Seconds)})" + (outcome.Message == null ? "" : $": {outcome.Message}"));
+                }
+                catch (SetupException e)
+                {
+                    Console.Error.WriteLine($"{definition.Name}: setup error: {e.Message}");
+                    outcome = new SuiteOutcome(definition.Name, "SETUP ERROR", e.Message, null, watch.Elapsed.TotalSeconds);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"{definition.Name}: interrupted.");
+                    outcome = new SuiteOutcome(definition.Name, "INTERRUPTED", "Interrupted.", null, watch.Elapsed.TotalSeconds);
+                }
+                catch (Exception e)
+                {
+                    // Such as a damaged download, a download that timed out or a file the Mods folder could not take back:
+                    // the next suite still runs. The user's own interruption is caught above.
+                    Console.Error.WriteLine($"{definition.Name}: unexpected error: "
+                        + (options.Verbose ? e.ToString() : e.Message + " (use --verbose for details)"));
+                    outcome = new SuiteOutcome(definition.Name, "ERROR", e.Message, null, watch.Elapsed.TotalSeconds);
+                }
+            }
+            outcomes.Add(outcome);
+            status.SuiteFinished(definition.Name, outcome.Status, outcome.Message);
+        }
+
+        var suites = new SuitesReport
+        {
+            Name = shared.Manifest.Name, Issues = shared.Manifest.Issues, RunDir = runDir, Suites = outcomes,
+            Seconds = started.Elapsed.TotalSeconds,
+        };
+        var zip = suites.Write();
+        Console.WriteLine();
+        var width = outcomes.Max(o => o.Suite.Length);
+        foreach (var o in outcomes)
+            Console.WriteLine($"  {o.Suite.PadRight(width)}  {o.Status}"
+                + (o.Run != null ? $" ({o.Run.Report.Summary()}{(o.Run.Report.Summary() == "" ? "" : ", ")}{ConsoleText.Duration(o.Seconds)})"
+                    : o.Message != null ? $": {o.Message}" : ""));
+        Console.WriteLine($"Result: {suites.Status} ({suites.Summary()} of {outcomes.Count} suites, {ConsoleText.Duration(suites.Seconds)})");
+        var issueUrl = Conclude(suites.LogErrors, runDir, zip, suites.IssueUrl());
+        status.Finish(suites, zip, issueUrl);
+        return suites.ExitCode;
+    }
+
+    /// <summary>Prints the log errors, where the results are and how to send them, and opens them for a person.</summary>
+    private string? Conclude(IReadOnlyList<LogError> logErrors, string runDir, string zip, string? issueUrl)
+    {
+        foreach (var error in logErrors.Where(e => e.Known == null).Take(5))
+            Console.WriteLine($"Log error [{error.Peer}]: {error.Line}");
+        Console.WriteLine($"Results: {runDir}");
+        if (issueUrl != null)
+        {
+            Console.WriteLine($"Send this run: open the link below, then drag {zip} into the issue.");
+            Console.WriteLine(issueUrl);
+        }
+        // The results folder, only for a person at a console: a run whose output a script or agent captures opens
+        // nothing, since the window it opens may belong to a sandbox that cannot see the folder ("Location is not
+        // available"). Links, the issue's among them, are printed and never opened in a browser.
+        if (!options.NoOpen && !Console.IsOutputRedirected) OpenFolder(runDir);
+        return issueUrl;
+    }
+
+    /// <summary>
+    /// One suite from its mods to its report: stages the mods, starts its games, runs its cases, stops the games and
+    /// puts the Mods folder back, then writes the report into <paramref name="suiteDir"/>.
+    /// </summary>
+    private async Task<SuiteRun> RunSuiteAsync(Shared shared, SuiteDefinition suiteDefinition, string suiteDir, CancellationToken ct)
+    {
+        var started = Stopwatch.StartNew();
+        var (manifest, game, dlc, bundle, explicitMods, testMod, resolver) = shared;
+        status.SetPhase("setup");
+        status.ResetGames();
+        suiteDefinition.Preflight();
+        Console.WriteLine("Finding the mods the suite needs...");
         var suiteMods = await resolver.ResolveAsync(suiteDefinition.Mods, ct);
         var extraMods = explicitMods.Where(m => suiteMods.All(r => r.PackageId != m.PackageId)
             && m.PackageId is not (Manifest.RimApiId or Manifest.DebugActionsId or Manifest.HarmonyId)).ToList();
@@ -192,16 +354,17 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             ? await resolver.ResolveAsync(new ModRequirement(Manifest.HarmonyId, "Harmony", "pinned"), ct)
             : null;
 
-        var runDir = Path.Combine(workDir, "results", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-        Directory.CreateDirectory(runDir);
+        Directory.CreateDirectory(suiteDir);
         var evidence = new JsonArray();
-        var peers = suiteDefinition.Peers.Select(spec => new Peer(spec.Role, runDir, journal, evidence)).ToList();
+        var peers = suiteDefinition.Peers.Select(spec => new Peer(spec.Role, suiteDir, journal, evidence)).ToList();
+        foreach (var peer in peers) status.SetGame(peer.Role, "not started");
         // The .NET builds of 1.7 also write the player's own Player.log, whatever -logFile says.
         for (var i = 0; i < game.PlayerLogs.Count; i++)
             journal.BackUp(game.PlayerLogs[i], Path.Combine(workDir, "state", "backup"), $"{i}-{Path.GetFileName(game.PlayerLogs[i])}");
         Report? report = null;
         try
         {
+            Console.WriteLine($"Linking the mods into {game.ModsDir}...");
             harmonyFolder ??= stager.Stage(harmony!, "harmony");
             var mods = suiteMods.Concat(extraMods).ToList();
             foreach (var mod in mods) stager.Stage(mod, "mod-" + mod.PackageId);
@@ -229,7 +392,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             {
                 Name = manifest.Name,
                 Issues = manifest.Issues,
-                RunDir = runDir,
+                RunDir = suiteDir,
                 Cases = [],
                 Evidence = evidence,
                 Environment = new JsonObject
@@ -248,10 +411,12 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                     ["long_events"] = "run without waiting for the loading window",
                 },
             };
+            status.SetEnvironment(report.Environment);
 
+            status.SetPhase("games");
             Console.WriteLine($"Starting {peers.Count} RimWorld {game.Version} game{(peers.Count == 1 ? "" : "s")} (muted, about 1-3 minutes)...");
             for (var i = 0; i < peers.Count; i++)
-                peers[i].Launch(game, runDir, suiteDefinition.Peers[i].Username, suiteDefinition.Peers[i].StartInGame);
+                peers[i].Launch(game, suiteDir, suiteDefinition.Peers[i].Username, suiteDefinition.Peers[i].StartInGame);
             for (var i = 0; i < peers.Count; i++)
                 await peers[i].WaitReadyAsync(playing: suiteDefinition.Peers[i].StartInGame, TimeSpan.FromMinutes(6), ct);
             foreach (var peer in peers)
@@ -260,6 +425,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
 
             var suite = suiteDefinition.Create(peers, ct);
             report.Cases.AddRange(suite.Cases);
+            status.SetCases(suiteDefinition.Name, report.Cases);
+            status.SetPhase("cases");
+            Console.WriteLine($"Running {suite.Cases.Count} cases:");
             try
             {
                 await suite.RunAsync();
@@ -279,10 +447,12 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         }
         finally
         {
+            status.SetPhase("teardown");
             if (options.KeepOpen && !ct.IsCancellationRequested)
                 Console.WriteLine($"Games left running. Close them and run `{Program.Name} cleanup` when done.");
             else
             {
+                Console.WriteLine("Stopping the games and putting your Mods folder back...");
                 var grace = TimeSpan.FromSeconds(ct.IsCancellationRequested ? 2 : 10);
                 foreach (var peer in peers) peer.Stop(grace);
                 journal.Replay();
@@ -292,39 +462,13 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         }
 
         report.Seconds = started.Elapsed.TotalSeconds;
+        Console.WriteLine("Checking the game logs for errors...");
         report.CollectLogErrors(peers, KnownIssue.LoadEmbedded(), suiteDefinition.ErrorMarkers);
-        var zip = report.Write(peers);
-        Console.WriteLine();
-        Console.WriteLine($"Result: {report.Status}");
-        if (report.Error != null) Console.WriteLine(report.Error);
-        if (report.Blocked != null) Console.WriteLine(report.Blocked);
-        foreach (var error in report.LogErrors.Where(e => e.Known == null).Take(5))
-            Console.WriteLine($"Log error [{error.Peer}]: {error.Line}");
-        Console.WriteLine($"Results: {runDir}");
-        var issueUrl = report.IssueUrl();
-        if (issueUrl != null)
-        {
-            Console.WriteLine($"Send this run: open the link below, then drag {zip} into the issue.");
-            Console.WriteLine(issueUrl);
-        }
-        // Only for a person at a console: a run whose output a script or agent captures opens nothing, since the
-        // window it opens may belong to a sandbox that cannot see the results folder ("Location is not available").
-        if (!options.NoOpen && !Console.IsOutputRedirected)
-        {
-            Open(runDir);
-            if (issueUrl != null) Open(issueUrl);
-        }
-        return report.Status switch
-        {
-            "PASS" => ExitCodes.Pass,
-            "INTERRUPTED" => ExitCodes.Interrupted,
-            "BLOCKED" => ExitCodes.Blocked,
-            _ => ExitCodes.Fail,
-        };
+        return new SuiteRun(report, report.Write(peers), peers);
     }
 
-    /// <summary>Opens a folder or URL with the desktop's default handler.</summary>
-    private static void Open(string target)
+    /// <summary>Shows a folder in the desktop's file manager.</summary>
+    private static void OpenFolder(string target)
     {
         try
         {

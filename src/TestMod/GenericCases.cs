@@ -43,6 +43,13 @@ public static partial class Actions
     private static bool Flag(JsonElement request, string name) =>
         request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
+    private static int Int(JsonElement request, string name, int fallback)
+    {
+        if (!request.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number) return fallback;
+        Require(value.TryGetInt32(out var number), $"{name} must be a whole number, not {value.GetRawText()}");
+        return number;
+    }
+
     private static string Str(JsonElement request, string name) =>
         request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
@@ -71,7 +78,10 @@ public static partial class Actions
         var def = DefDatabase<ThingDef>.GetNamedSilentFail(Str(request, "def") ?? "");
         Require(name != null && def != null, $"Unknown def {Str(request, "def")}; is its mod loaded?");
         Require(Str(request, "floor") is not { } floor || DefDatabase<TerrainDef>.GetNamedSilentFail(floor) != null, $"Unknown floor {Str(request, "floor")}");
-        SpawnNamed(name, def.defName, Flag(request, "frame"), Flag(request, "forbidden"), Flag(request, "powered"), Str(request, "floor"));
+        var materials = Int(request, "materials", 1);
+        Require(materials >= 1, $"materials is how many times a frame's cost it holds, at least 1, not {materials}");
+        SpawnNamed(name, def.defName, Flag(request, "frame"), Flag(request, "forbidden"), Flag(request, "powered"), Str(request, "floor"),
+            materials);
     }
 
     /// <summary>Spawns a pawn of "kind" without a faction near the colony, unconscious from anesthetic when "downed".</summary>
@@ -100,7 +110,13 @@ public static partial class Actions
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void SpawnNamed(string name, string defName, bool frame, bool forbidden, bool powered, string floor)
+    /// <param name="materials">
+    /// For a frame, how many times its cost it holds. A failed construction drops half of a frame's materials, rounded at
+    /// random, and puts a blueprint back, whose frame then takes the cost again. A frame holding its cost alone can never
+    /// be rebuilt. Rebuilding after n failures of the same thing takes about n + 1 times its cost, a little more when the
+    /// rounding goes against it, so a case that waits for every frame to finish should give it several times its cost.
+    /// </param>
+    public static void SpawnNamed(string name, string defName, bool frame, bool forbidden, bool powered, string floor, int materials)
     {
         RequireSynchronized("Spawning must be synchronized");
         Require(!Named.ids.ContainsKey(name), $"{name} already exists");
@@ -130,14 +146,17 @@ public static partial class Actions
         Thing thing;
         if (frame)
         {
-            // A frame with every material delivered: colonists only have to finish construction.
+            // A frame with every material delivered, times materials: colonists only have to finish construction.
             var built = (Frame)ThingMaker.MakeThing(def.frameDef, stuff);
             foreach (var cost in def.CostListAdjusted(stuff))
-            {
-                var material = ThingMaker.MakeThing(cost.thingDef);
-                material.stackCount = cost.count;
-                Require(built.resourceContainer.TryAdd(material), $"{def.defName} frame refused {cost.count} {cost.thingDef.defName}");
-            }
+                // In stacks no larger than the material's own limit.
+                for (var left = cost.count * materials; left > 0;)
+                {
+                    var material = ThingMaker.MakeThing(cost.thingDef);
+                    material.stackCount = Math.Min(left, cost.thingDef.stackLimit);
+                    left -= material.stackCount;
+                    Require(built.resourceContainer.TryAdd(material), $"{def.defName} frame refused {material.stackCount} {cost.thingDef.defName}");
+                }
             thing = built;
         }
         else thing = ThingMaker.MakeThing(def, stuff);

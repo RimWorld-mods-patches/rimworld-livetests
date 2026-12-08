@@ -65,10 +65,16 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     protected async Task Step(string id, Func<Task<JsonNode>> work, params Dlc[] needs)
     {
         var result = Case(id);
-        Console.Write($"{id} {result.Name} ... ");
+        var number = $"[{Cases.IndexOf(result) + 1}/{Cases.Count}]";
+        // At a console the result ends the same line; otherwise each line is whole, so a reader sees the case start.
+        if (ConsoleText.Live) Console.Write($"{number} {id} {result.Name} ... ");
+        else Console.WriteLine($"{number} {id} {result.Name} ...");
+        void End(string outcome) => Console.WriteLine(ConsoleText.Live ? outcome : $"{number} {id} {outcome}");
+        RunStatus.Current.CaseStarted(result);
         if (await Blocked(result, needs))
         {
-            Console.WriteLine("BLOCKED");
+            RunStatus.Current.CaseEnded();
+            End("BLOCKED: " + result.Detail);
             return;
         }
         var watch = Stopwatch.StartNew();
@@ -92,7 +98,8 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         finally
         {
             result.Seconds = Math.Round(watch.Elapsed.TotalSeconds, 1);
-            Console.WriteLine($"{(result.Status == "NOT RUN" ? "INTERRUPTED" : result.Status)} {result.Seconds}s");
+            RunStatus.Current.CaseEnded();
+            End($"{(result.Status == "NOT RUN" ? "INTERRUPTED" : result.Status)} {result.Seconds}s");
         }
     }
 
