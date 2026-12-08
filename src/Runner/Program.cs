@@ -280,9 +280,10 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                     Console.Error.WriteLine($"{definition.Name}: interrupted.");
                     outcome = new SuiteOutcome(definition.Name, "INTERRUPTED", "Interrupted.", null, watch.Elapsed.TotalSeconds);
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e)
                 {
-                    // Such as a damaged download or a file the Mods folder could not take back: the next suite still runs.
+                    // Such as a damaged download, a download that timed out or a file the Mods folder could not take back:
+                    // the next suite still runs. The user's own interruption is caught above.
                     Console.Error.WriteLine($"{definition.Name}: unexpected error: "
                         + (options.Verbose ? e.ToString() : e.Message + " (use --verbose for details)"));
                     outcome = new SuiteOutcome(definition.Name, "ERROR", e.Message, null, watch.Elapsed.TotalSeconds);
