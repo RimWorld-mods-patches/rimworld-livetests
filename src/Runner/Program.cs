@@ -100,7 +100,7 @@ public static class Program
                 // A link only: the runner opens no browser tab. A person clicks it; an agent decides whether to show it.
                 Console.WriteLine($"Dashboard: {dashboard.Url}");
             }
-            return await new Run(options, workDir, journal, status).ExecuteAsync(cts.Token);
+            return await new Run(options, workDir, journal).ExecuteAsync(cts.Token);
         }
         catch (SetupException e)
         {
@@ -176,8 +176,10 @@ public static class Program
         typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
 }
 
-internal sealed class Run(Options options, string workDir, Journal journal, RunStatus status)
+internal sealed class Run(Options options, string workDir, Journal journal)
 {
+    private readonly RunStatus status = RunStatus.Current;
+
     private static readonly string[] DlcOrder = ["royalty", "ideology", "biotech", "anomaly", "odyssey"];
 
     /// <summary>What every suite of a run shares: the game, its DLC, and the mods this runner carries or was given.</summary>
@@ -192,8 +194,6 @@ internal sealed class Run(Options options, string workDir, Journal journal, RunS
         var dlc = options.SelectDlc(game.Dlc)
             .OrderBy(d => Array.IndexOf(DlcOrder, d.PackageId.Split('.').Last()) is var i && i < 0 ? 99 : i).ToList();
         var definitions = options.SelectSuites(Suites.All);
-        if (definitions.Count > 1 && options.KeepOpen)
-            throw new SetupException("--keep-open works with one suite: the next suite needs the Mods folder back.");
         status.Describe(manifest.Name);
         foreach (var definition in definitions) status.AddSuite(definition.Name, definition.Description);
         var dlcText = dlc.Count == 0 ? "no DLC" : "DLC " + string.Join(", ", dlc.Select(d => d.FolderName));
@@ -279,6 +279,13 @@ internal sealed class Run(Options options, string workDir, Journal journal, RunS
                 {
                     Console.Error.WriteLine($"{definition.Name}: interrupted.");
                     outcome = new SuiteOutcome(definition.Name, "INTERRUPTED", "Interrupted.", null, watch.Elapsed.TotalSeconds);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    // Such as a damaged download or a file the Mods folder could not take back: the next suite still runs.
+                    Console.Error.WriteLine($"{definition.Name}: unexpected error: "
+                        + (options.Verbose ? e.ToString() : e.Message + " (use --verbose for details)"));
+                    outcome = new SuiteOutcome(definition.Name, "ERROR", e.Message, null, watch.Elapsed.TotalSeconds);
                 }
             }
             outcomes.Add(outcome);

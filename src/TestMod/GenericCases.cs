@@ -43,8 +43,12 @@ public static partial class Actions
     private static bool Flag(JsonElement request, string name) =>
         request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
-    private static int Int(JsonElement request, string name, int fallback) =>
-        request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
+    private static int Int(JsonElement request, string name, int fallback)
+    {
+        if (!request.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number) return fallback;
+        Require(value.TryGetInt32(out var number), $"{name} must be a whole number, not {value.GetRawText()}");
+        return number;
+    }
 
     private static string Str(JsonElement request, string name) =>
         request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -107,8 +111,10 @@ public static partial class Actions
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     /// <param name="materials">
-    /// For a frame, how many times its cost it holds. A failed construction drops half of a frame's materials and puts a
-    /// blueprint back, so a frame holding its cost alone can never be rebuilt; with more, the colonists rebuild it.
+    /// For a frame, how many times its cost it holds. A failed construction drops half of a frame's materials, rounded at
+    /// random, and puts a blueprint back, whose frame then takes the cost again. A frame holding its cost alone can never
+    /// be rebuilt. Rebuilding after n failures of the same thing takes about n + 1 times its cost, a little more when the
+    /// rounding goes against it, so a case that waits for every frame to finish should give it several times its cost.
     /// </param>
     public static void SpawnNamed(string name, string defName, bool frame, bool forbidden, bool powered, string floor, int materials)
     {

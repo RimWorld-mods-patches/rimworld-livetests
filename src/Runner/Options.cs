@@ -87,7 +87,8 @@ internal sealed class Options
                 default: throw new SetupException("Unknown argument: " + args[i]);
             }
         }
-        if (o.SuiteNames.Count > 0) o.SelectSuites(suites ?? Suites.All);
+        if (o.SuiteNames.Count > 0 && o.SelectSuites(suites ?? Suites.All).Count > 1 && o.KeepOpen)
+            throw new SetupException("--keep-open works with one suite: the next suite needs the Mods folder back.");
         if (o.Command == "bundle" && (o.Out == null || o.TestMod == null))
             throw new SetupException("bundle needs --out and --test-mod");
         if (o.Command == "fetch" && o.PackageId == null)

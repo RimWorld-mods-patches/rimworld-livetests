@@ -323,7 +323,7 @@
     const details = el("details", { class: "suite" + (active ? " active" : ""), "data-name": suite.name }, el("summary", { class: "suite-head" }, ...head), body);
     // Following: open the active suite; once the run is over, the ones that failed.
     details.open = following || !(suite.name in opened)
-      ? active || (done && ["FAIL", "SETUP ERROR"].includes(status))
+      ? active || (done && ["FAIL", "ERROR", "SETUP ERROR"].includes(status))
       : opened[suite.name];
     details.firstChild.addEventListener("click", () => { touch(); opened[suite.name] = !details.open; });
     return details;

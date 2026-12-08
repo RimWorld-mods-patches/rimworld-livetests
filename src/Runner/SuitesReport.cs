@@ -18,7 +18,7 @@ internal sealed class SuitesReport
 {
     private static readonly (string Status, string Word)[] Words =
     [
-        ("PASS", "passed"), ("FAIL", "failed"), ("BLOCKED", "blocked"), ("SETUP ERROR", "not set up"),
+        ("PASS", "passed"), ("FAIL", "failed"), ("ERROR", "stopped by an error"), ("BLOCKED", "blocked"), ("SETUP ERROR", "not set up"),
         ("INTERRUPTED", "interrupted"), ("NOT RUN", "not run"),
     ];
 
@@ -28,10 +28,13 @@ internal sealed class SuitesReport
     public required IReadOnlyList<SuiteOutcome> Suites { get; init; }
     public double Seconds { get; set; }
 
-    /// <summary>Interrupted, then a failure, then a suite that could not be set up, then a blocked one, else PASS.</summary>
+    /// <summary>
+    /// Interrupted, then a failure or an unexpected error, then a suite that could not be set up, then a blocked one,
+    /// else PASS.
+    /// </summary>
     public string Status =>
         Has("INTERRUPTED") || Has("NOT RUN") ? "INTERRUPTED"
-        : Has("FAIL") ? "FAIL"
+        : Has("FAIL") || Has("ERROR") ? "FAIL"
         : Has("SETUP ERROR") ? "SETUP ERROR"
         : Has("BLOCKED") ? "BLOCKED"
         : "PASS";
@@ -100,9 +103,29 @@ internal sealed class SuitesReport
         using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
         Report.AddScrubbed(zip, scrubber, Path.Combine(RunDir, "report.md"), "report.md");
         Report.AddScrubbed(zip, scrubber, Path.Combine(RunDir, "report.json"), "report.json");
-        foreach (var s in Suites.Where(s => s.Run != null))
-            s.Run!.Report.AddFiles(zip, scrubber, s.Run.Peers, s.Suite + "/");
+        foreach (var s in Suites)
+            if (s.Run != null)
+                s.Run.Report.AddFiles(zip, scrubber, s.Run.Peers, s.Suite + "/");
+            else
+                AddGameFiles(zip, scrubber, s.Suite);
         return zipPath;
+    }
+
+    /// <summary>
+    /// The logs and mod lists of a suite that stopped before its report, such as when a game did not load: what is
+    /// needed to see why. A suite stopped before its games started has none.
+    /// </summary>
+    private void AddGameFiles(ZipArchive zip, Scrubber scrubber, string suite)
+    {
+        var dir = Path.Combine(RunDir, suite);
+        if (!Directory.Exists(dir)) return;
+        foreach (var log in Directory.EnumerateFiles(dir, "*.log").Order())
+            Report.AddScrubbed(zip, scrubber, log, $"{suite}/{Path.GetFileName(log)}");
+        var profiles = Path.Combine(dir, "profiles");
+        if (!Directory.Exists(profiles)) return;
+        foreach (var profile in Directory.EnumerateDirectories(profiles).Order())
+            Report.AddScrubbed(zip, scrubber, Path.Combine(profile, "Config", "ModsConfig.xml"),
+                $"{suite}/{Path.GetFileName(profile)}-ModsConfig.xml");
     }
 
     /// <summary>A prefilled "new issue" link, if the repo takes reports: the suites, and the cases of each that did not pass.</summary>

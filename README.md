@@ -128,11 +128,11 @@ To update, change `LiveTestsHarnessCommit` and `LiveTestsHarnessVersion`, and co
 
 `--suite` takes several suites, separated by commas or with `--suite` repeated, or `all`. They run one after another,
 each with its own mods and games: the runner stages a suite's mods, starts its games, runs its cases, then stops the
-games and puts the Mods folder back before the next suite. A suite that fails, or that cannot be set up, such as for a
-mod the tester does not have, does not stop the next. Each suite writes its report into a folder of its own in the
-run's results, and the run's own report.md, report.json and report.zip hold them all. The run takes the worst result:
-INTERRUPTED, then FAIL, then a suite not set up (exit code 2), then BLOCKED, else PASS. With one suite the results
-look as they always did. `--keep-open` works with one suite only.
+games and puts the Mods folder back before the next suite. A suite that fails, that cannot be set up, such as for a mod
+the tester does not have, or that stops with an unexpected error (ERROR) does not stop the next. Each suite writes its
+report into a folder of its own in the run's results, and the run's own report.md, report.json and report.zip hold them
+all. The run takes the worst result: INTERRUPTED, then FAIL or ERROR, then a suite not set up (exit code 2), then
+BLOCKED, else PASS. With one suite the results look as they always did. `--keep-open` works with one suite only.
 
 It prints each step as it goes: the mods it finds or downloads, each game's loading every 30 seconds until it is
 ready, and each case with its number, result and time. At a console a case's result ends its own line; when the

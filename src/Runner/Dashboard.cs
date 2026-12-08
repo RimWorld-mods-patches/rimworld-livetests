@@ -20,16 +20,18 @@ internal sealed class Dashboard : IAsyncDisposable
 
     private readonly HttpListener listener;
     private readonly RunStatus status;
+    private readonly string host;
     private readonly Task loop;
     private long lastPollTicks;
     private volatile bool servedResult;
 
     public string Url { get; }
 
-    private Dashboard(HttpListener listener, RunStatus status, string url)
+    private Dashboard(HttpListener listener, RunStatus status, string host, string url)
     {
         this.listener = listener;
         this.status = status;
+        this.host = host;
         Url = url;
         loop = Task.Run(LoopAsync);
     }
@@ -38,7 +40,8 @@ internal sealed class Dashboard : IAsyncDisposable
     {
         // Loopback only. Windows' HTTP service lets a user without administrator rights take localhost only; .NET's own
         // listener elsewhere binds localhost to ::1 alone, which a client that resolves localhost to 127.0.0.1 misses.
-        var url = $"http://{(OperatingSystem.IsWindows() ? "localhost" : "127.0.0.1")}:{port}/";
+        var host = OperatingSystem.IsWindows() ? "localhost" : "127.0.0.1";
+        var url = $"http://{host}:{port}/";
         var listener = new HttpListener();
         listener.Prefixes.Add(url);
         try
@@ -50,7 +53,7 @@ internal sealed class Dashboard : IAsyncDisposable
             listener.Close();
             throw new SetupException($"Could not serve the dashboard on port {port}: {e.Message}. Choose another --port.");
         }
-        return new Dashboard(listener, status, url);
+        return new Dashboard(listener, status, host, url);
     }
 
     private async Task LoopAsync()
@@ -76,8 +79,8 @@ internal sealed class Dashboard : IAsyncDisposable
         var response = context.Response;
         try
         {
-            // A site that points a name of its own at 127.0.0.1 sends that name: only this machine's names are served.
-            if (request.Url?.Host is not ("localhost" or "127.0.0.1" or "[::1]"))
+            // A site that points a name of its own at 127.0.0.1 sends that name: only the name served here is answered.
+            if (request.Url?.Host != host)
                 Send(response, request, 403, "text/plain; charset=utf-8", "Forbidden"u8.ToArray());
             else if (request.HttpMethod is not ("GET" or "HEAD"))
                 Send(response, request, 405, "text/plain; charset=utf-8", "Method not allowed"u8.ToArray());

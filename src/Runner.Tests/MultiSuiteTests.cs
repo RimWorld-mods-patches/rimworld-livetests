@@ -24,6 +24,14 @@ public class MultiSuiteTests
         Assert.Throws<SetupException>(() => Options.Parse([]).SelectSuites([]));
     }
 
+    [Test]
+    public void KeepOpenWithSeveralSuitesIsRefusedWhileParsing()
+    {
+        Assert.That(Selected("--suite", "second", "--keep-open"), Is.EqualTo(new[] { "second" }));
+        var e = Assert.Throws<SetupException>(() => Options.Parse(["--suite", "first,second", "--keep-open"], All));
+        Assert.That(e!.Message, Does.Contain("--keep-open works with one suite"));
+    }
+
     private string root = null!;
 
     [SetUp]
@@ -60,6 +68,32 @@ public class MultiSuiteTests
         Assert.That(Of("SETUP ERROR", "FAIL").ExitCode, Is.EqualTo(ExitCodes.Fail));
         Assert.That(Of("FAIL", "INTERRUPTED", "NOT RUN").Status, Is.EqualTo("INTERRUPTED"));
         Assert.That(Of("PASS", "PASS", "FAIL", "SETUP ERROR").Summary(), Is.EqualTo("2 passed, 1 failed, 1 not set up"));
+        // An unexpected error in one suite counts as a failure of the run, not as a setup problem.
+        Assert.That((Of("PASS", "ERROR", "SETUP ERROR").Status, Of("PASS", "ERROR").ExitCode), Is.EqualTo(("FAIL", ExitCodes.Fail)));
+        Assert.That(Of("PASS", "ERROR").Summary(), Is.EqualTo("1 passed, 1 stopped by an error"));
+    }
+
+    [Test]
+    public void ASuiteStoppedAfterItsGamesStartedStillSendsTheirLogs()
+    {
+        var dir = Path.Combine(root, "delta");
+        Directory.CreateDirectory(Path.Combine(dir, "profiles", "host", "Config"));
+        File.WriteAllText(Path.Combine(dir, "host.log"), "loading");
+        File.WriteAllText(Path.Combine(dir, "profiles", "host", "Config", "ModsConfig.xml"), "<ModsConfigData />");
+        var report = new SuitesReport
+        {
+            Name = "My Mod", RunDir = root,
+            Suites =
+            [
+                new("delta", "SETUP ERROR", "The test mod did not load in the host game.", null, 30),
+                new("epsilon", "SETUP ERROR", "Missing mods: HugsLib", null, 1),
+            ],
+        };
+
+        using var archive = ZipFile.OpenRead(report.Write());
+
+        Assert.That(archive.Entries.Select(e => e.FullName),
+            Is.EquivalentTo(new[] { "report.md", "report.json", "delta/host.log", "delta/host-ModsConfig.xml" }));
     }
 
     [Test]
