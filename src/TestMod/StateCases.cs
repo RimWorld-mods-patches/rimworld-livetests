@@ -110,14 +110,13 @@ public static partial class Actions
         };
     }
 
-    // A named thing by its name, any other thing by def and ID, a cell by its coordinates.
-    private static string Target(LocalTargetInfo target)
-    {
-        if (!target.IsValid) return null;
-        if (!target.HasThing) return target.Cell.ToString();
-        var id = target.Thing.thingIDNumber;
-        return Named.ids.FirstOrDefault(p => p.Value == id).Key ?? $"{target.Thing.def.defName}#{id}";
-    }
+    // A thing by its name, a cell by its coordinates.
+    private static string Target(LocalTargetInfo target) =>
+        !target.IsValid ? null : target.HasThing ? ThingName(target.Thing) : target.Cell.ToString();
+
+    // A named thing by its name, any other thing by def and ID.
+    private static string ThingName(Thing thing) =>
+        Named.ids.FirstOrDefault(p => p.Value == thing.thingIDNumber).Key ?? $"{thing.def.defName}#{thing.thingIDNumber}";
 
     private static Dictionary<string, string> Components(string typeName)
     {

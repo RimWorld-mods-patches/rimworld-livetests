@@ -138,6 +138,10 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         return results.ToArray();
     }
 
+    /// <summary>Replaces one game's selection with the named things, as a player's clicks would; none clears it.</summary>
+    protected Task<JsonObject> Select(Peer peer, params string[] things) =>
+        peer.RequestAsync("select", "selected", new JsonObject { ["things"] = new JsonArray(things.Select(t => (JsonNode)t).ToArray()) }, ct);
+
     protected static int I(JsonObject value, string key) => (int)value[key]!;
 
     protected static JsonArray Arr(IEnumerable<JsonObject> values) => new(values.Select(v => (JsonNode)v.DeepClone()).ToArray());

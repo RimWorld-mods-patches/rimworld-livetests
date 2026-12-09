@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, press, invoke, designate, inspect, state, GUI changes |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, press, invoke, designate, inspect, state, GUI changes |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, session state, save/reload and rejoin through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -100,6 +100,16 @@ A suite drives a game through the test mod's debug actions, `Live: <name>`, with
 `modules/*/TestMod` says what it takes. Changes every peer must see (spawn, name, research) run as synchronized
 commands; changes a player makes (press, invoke, designate, gui) run from the interface of one peer, so a missing
 sync patch changes only that peer's game.
+
+`select` replaces one game's selection with named things, as a player's clicks would, and is never synchronized:
+each player has their own selection, and so does each peer. A mod that acts on the selection then acts on that
+peer's. The snapshot reports each game's `selected` things, and with the multiplayer module its `received_commands`,
+so a case can tell that an action sent no command:
+
+```csharp
+await Select(client, "cook");   // the host's selection is left as it was
+await Select(client);           // clears the client's selection
+```
 
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
