@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, press, invoke, designate, inspect, state, GUI changes |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, session state, save/reload and rejoin through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -109,6 +109,17 @@ so a case can tell that an action sent no command:
 ```csharp
 await Select(client, "cook");   // the host's selection is left as it was
 await Select(client);           // clears the client's selection
+```
+
+`right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and
+those mods add, and chooses one by the label key of its translation, so a case reads the same in every language. It
+can also open the menu and close it unchosen, which reports each option's key. A key no option has fails with the
+options and keys there are:
+
+```csharp
+await Select(client, "cook");
+await OpenRightClickMenu(client, "meal");          // options and keys, nothing chosen
+await RightClick(client, "meal", "ConsumeThing");  // the cook eats the meal, on both peers
 ```
 
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case

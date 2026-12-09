@@ -142,6 +142,17 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     protected Task<JsonObject> Select(Peer peer, params string[] things) =>
         peer.RequestAsync("select", "selected", new JsonObject { ["things"] = new JsonArray(things.Select(t => (JsonNode)t).ToArray()) }, ct);
 
+    /// <summary>
+    /// Right-clicks a named thing with one game's selected pawns and chooses the option labelled with the translation
+    /// of a key; <paramref name="text"/> tells apart options of the same key.
+    /// </summary>
+    protected Task<JsonObject> RightClick(Peer peer, string at, string pick, string? text = null) =>
+        peer.RequestAsync("right click", "right_clicked", new JsonObject { ["at"] = at, ["pick"] = pick, ["text"] = text }, ct);
+
+    /// <summary>Opens the right-click menu at a named thing and closes it unchosen; reports its options and their keys.</summary>
+    protected Task<JsonObject> OpenRightClickMenu(Peer peer, string at) =>
+        peer.RequestAsync("right click", "right_clicked", new JsonObject { ["at"] = at, ["open_only"] = true }, ct);
+
     protected static int I(JsonObject value, string key) => (int)value[key]!;
 
     protected static JsonArray Arr(IEnumerable<JsonObject> values) => new(values.Select(v => (JsonNode)v.DeepClone()).ToArray());
