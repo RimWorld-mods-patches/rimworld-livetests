@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs) |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, session state, save/reload and rejoin through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -109,6 +109,18 @@ so a case can tell that an action sent no command:
 ```csharp
 await Select(client, "cook");   // the host's selection is left as it was
 await Select(client);           // clears the client's selection
+```
+
+`gui` changes what only a drawn interface can: a field while a gizmo, a window or an inspect tab draws, in a real
+OnGUI event, where compat and Multiplayer watch it; inside a tab it can also press a button by its label key or
+call a method. A tab is opened for a named thing on one game, as a player opens it. Multiplayer often watches a
+method the tab calls rather than the tab itself, such as the health tab's overview for medical care; `draw` names
+it. Both game windows must be visible, or the case is BLOCKED:
+
+```csharp
+await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",
+    new JsonObject { ["on"] = "thing", ["field"] = "playerSettings.medCare", ["value"] = "NoMeds" },
+    draw: "RimWorld.HealthCardUtility:DrawOverviewTab");
 ```
 
 `right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and

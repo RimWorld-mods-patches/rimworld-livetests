@@ -275,7 +275,8 @@ internal sealed partial class Peer : IDisposable
             foreach (var line in tail.ReadNewLines())
             {
                 var index = line.IndexOf(EventMarker, StringComparison.Ordinal);
-                if (index < 0) continue;
+                // Events are JSON; the test mod's own messages, such as a failed gui request's error, are not.
+                if (index < 0 || !line.AsSpan(index + EventMarker.Length).TrimStart().StartsWith("{")) continue;
                 var value = JsonNode.Parse(line[(index + EventMarker.Length)..]);
                 if ((string?)value?["phase"] != phase) continue;
                 evidence.Add((JsonNode)new JsonObject { ["peer"] = Role, ["event"] = value.DeepClone() });

@@ -153,6 +153,39 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     protected Task<JsonObject> OpenRightClickMenu(Peer peer, string at) =>
         peer.RequestAsync("right click", "right_clicked", new JsonObject { ["at"] = at, ["open_only"] = true }, ct);
 
+    /// <summary>
+    /// Opens an inspect tab for a named thing on one game, as a player does, and inside its draw changes a field,
+    /// presses a button or calls a method: <paramref name="change"/> holds "field", "on" and "value", "button", or
+    /// "invoke" and "args". <paramref name="draw"/> names the method compat or Multiplayer watches, when that is not the
+    /// tab's FillTab, as "Type:Method".
+    /// </summary>
+    protected Task<JsonObject> GuiTab(Peer peer, string thing, string tab, JsonObject change, string? draw = null)
+    {
+        var request = new JsonObject { ["target"] = "tab", ["thing"] = thing, ["tab"] = tab, ["draw"] = draw };
+        foreach (var (key, value) in change) request[key] = value?.DeepClone();
+        return GuiRequest(peer, request);
+    }
+
+    /// <summary>A gui request on one game, which waits for the game to draw it.</summary>
+    protected async Task<JsonObject> GuiRequest(Peer peer, JsonObject request)
+    {
+        try
+        {
+            return await peer.RequestAsync("gui", "gui_set", request, ct);
+        }
+        catch (TimeoutException)
+        {
+            var status = await peer.EventAsync("gui status", "gui_status", ct);
+            if ((string?)status["error"] is { } error)
+                throw new CaseFailure($"{peer.Role} did not make the change: {error}");
+            // RimWorld 1.7's engine runs no OnGUI for a covered or hidden game window.
+            if ((int?)status["events"] == 0)
+                throw new CaseBlocked($"the {peer.Role} game ran no OnGUI: its window was covered or minimized, "
+                    + "and RimWorld 1.7 draws no UI for a window that is not shown. Keep both game windows visible");
+            throw new CaseFailure($"{peer.Role} did not make the change: {status.ToJsonString()}");
+        }
+    }
+
     protected static int I(JsonObject value, string key) => (int)value[key]!;
 
     protected static JsonArray Arr(IEnumerable<JsonObject> values) => new(values.Select(v => (JsonNode)v.DeepClone()).ToArray());

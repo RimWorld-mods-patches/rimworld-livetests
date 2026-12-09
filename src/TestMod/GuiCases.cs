@@ -33,35 +33,76 @@ public static partial class Actions
         public string Path, Target;
         public JsonElement Value;
         public int FramesLeft = GuiFrames;
+        // A method the drawn thing calls while it draws, such as the health tab's overview: any call of it counts.
+        public bool AnyInstance;
+        // Inside a tab: press the button labelled with the translation of this key, or call this method.
+        public string ButtonKey;
+        public MethodInfo Invoke;
+        public object[] InvokeArgs;
+        public bool Drawing, Pressed;
+        public string PressedLabel;
+        public readonly List<string> Buttons = new();
     }
 
+    // Why the last gui request failed, for the runner to report.
+    private static string lastGuiError;
+
     /// <summary>
-    /// Changes a field while a gizmo or window draws: "target" is "gizmo" (a named "thing", and the "gizmo" type or
-    /// the "label_key" of its button) or "window" (the "window" type, open on this peer). "on" is the field's owner: "thing", "comp:Type" or
-    /// "window"; "field" a dotted path; "value" a bool, number, def name or string.
+    /// Changes a field while a gizmo, window or inspect tab draws: "target" is "gizmo" (a named "thing", and the
+    /// "gizmo" type or the "label_key" of its button), "window" (the "window" type, open on this peer) or "tab" (the
+    /// "tab" type, opened for a named "thing" as a player opens it; "draw" names a method the tab calls while it draws,
+    /// as "Type:Method", when compat or Multiplayer watches that rather than the tab's FillTab). "on" is the field's
+    /// owner: "thing", "comp:Type", "window" or "tab"; "field" a dotted path; "value" a bool, number, def name or string.
+    /// Inside a tab, instead of a field: "button" presses the button labelled with the translation of that key, and
+    /// "invoke" calls a method ("Type:Method", on the tab when it is the tab's, otherwise static) with "args", names of
+    /// things. For example {"target": "tab", "thing": "cook", "tab": "RimWorld.ITab_Pawn_Health",
+    /// "draw": "RimWorld.HealthCardUtility:DrawOverviewTab", "on": "thing", "field": "playerSettings.medCare", "value": "NoMeds"}.
     /// </summary>
     [DebugAction(Category, "Live: gui", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void Gui()
     {
         RequireInterface("Change from the interface, like a player");
         Require(pendingChange == null && GuiRequests.Count == 0, "A gui request is still pending");
+        var request = Request();
+        // What can be checked before the tab draws fails the action itself, with its reason.
+        if (Str(request, "target") == "tab") TabOf(request);
+        if (Str(request, "button") is { } key)
+            Require(LanguageDatabase.activeLanguage.keyedReplacements.ContainsKey(key), $"No translation has the button key {key}");
         if (!guiHooked)
         {
             GuiHarmony.Patch(AccessTools.Method(typeof(UIRoot_Play), nameof(UIRoot_Play.UIRootOnGUI)),
                 postfix: new HarmonyMethod(typeof(Actions), nameof(DrainGui)));
+            foreach (var button in AccessTools.GetDeclaredMethods(typeof(Widgets)).Where(m => m.Name == nameof(Widgets.ButtonText)
+                         && m.ReturnType == typeof(bool) && m.GetParameters() is [{ ParameterType.Name: nameof(Rect) }, { ParameterType: var label }, ..]
+                         && label == typeof(string)))
+                GuiHarmony.Patch(button, prefix: new HarmonyMethod(typeof(Actions), nameof(PressButton)));
             guiHooked = true;
         }
         guiEvents = 0;
-        GuiRequests.Enqueue(Request());
+        lastGuiError = null;
+        GuiRequests.Enqueue(request);
     }
 
     /// <summary>
-    /// Whether OnGUI ran since the last gui request. On RimWorld 1.7's engine a covered or hidden game window gets no
-    /// OnGUI, so a request waits until the window is shown.
+    /// Whether OnGUI ran since the last gui request, and why the request failed, if it did. On RimWorld 1.7's engine a
+    /// covered or hidden game window gets no OnGUI, so a request waits until the window is shown.
     /// </summary>
     [DebugAction(Category, "Live: gui status", allowedGameStates = AllowedGameStates.Invalid)]
     public static void GuiStatus() =>
-        Emit("gui_status", new { queued = GuiRequests.Count, pending = pendingChange?.Target, events = guiEvents });
+        Emit("gui_status", new { queued = GuiRequests.Count, pending = pendingChange?.Target, events = guiEvents, error = lastGuiError });
+
+    // The named thing and the tab type a tab request opens.
+    private static (Thing Thing, Type Tab) TabOf(JsonElement request)
+    {
+        var name = Str(request, "thing");
+        var thing = NamedThing(name);
+        Require(thing is { Spawned: true }, $"{name} is not spawned");
+        var type = GenTypes.GetTypeInAnyAssembly(Str(request, "tab") ?? "");
+        Require(type != null && typeof(InspectTabBase).IsAssignableFrom(type), $"No inspect tab type {Str(request, "tab")}");
+        var tabs = thing.GetInspectTabs()?.ToList() ?? new List<InspectTabBase>();
+        Require(tabs.Any(type.IsInstanceOfType), $"{name} has no {type.Name}; its tabs are: {string.Join(", ", tabs.Select(t => t.GetType().Name))}");
+        return (thing, type);
+    }
 
     private static void DrainGui()
     {
@@ -78,18 +119,56 @@ public static partial class Actions
         }
         catch (Exception e)
         {
-            pendingChange = null;
-            Log.Error("[LIVE] gui request failed: " + e.Message);
+            FailGui(e);
         }
+    }
+
+    private static void FailGui(Exception e)
+    {
+        pendingChange = null;
+        lastGuiError = e.Message;
+        Log.Error("[LIVE] gui request failed: " + e.Message);
     }
 
     private static void StartGui(JsonElement request)
     {
         Require(Event.current != null, "Not in an OnGUI event");
-        var change = new GuiChange { Path = Str(request, "field"), Value = request.GetProperty("value") };
-        Require(change.Path != null, "No field to change");
+        var change = new GuiChange
+        {
+            Path = Str(request, "field"), Value = request.TryGetProperty("value", out var value) ? value : default,
+            ButtonKey = Str(request, "button"),
+        };
+        var tab = Str(request, "target") == "tab";
+        Require(change.Path != null || tab && (change.ButtonKey != null || Str(request, "invoke") != null),
+            tab ? "Say which \"field\" to change, \"button\" to press or method to \"invoke\"" : "No field to change");
         MethodBase drawMethod;
-        if (Str(request, "target") == "window")
+        if (tab)
+        {
+            var (thing, type) = TabOf(request);
+            // Selected and opened, as a player's clicks on the thing and on the tab do.
+            Find.Selector.ClearSelection();
+            Find.Selector.Select(thing, playSound: false, forceDesignatorDeselect: false);
+            var opened = InspectPaneUtility.OpenTab(type);
+            Require(opened != null, $"The inspect pane did not open {type.Name} for {Str(request, "thing")}");
+            change.Drawn = opened;
+            change.Target = $"{type.Name} of {Str(request, "thing")}";
+            if (Str(request, "draw") is { } draw)
+            {
+                drawMethod = AccessTools.Method(draw);
+                Require(drawMethod != null, $"No method {draw}; name it as Type:Method");
+                change.AnyInstance = true;
+            }
+            else drawMethod = AccessTools.Method(opened.GetType(), "FillTab");
+            if (Str(request, "invoke") is { } invoke)
+            {
+                change.Invoke = AccessTools.Method(invoke);
+                Require(change.Invoke != null, $"No method {invoke}; name it as Type:Method");
+                var names = request.TryGetProperty("args", out var a) ? a.EnumerateArray().Select(x => x.GetString()).ToArray() : Array.Empty<string>();
+                Require(change.Invoke.GetParameters().Length == names.Length, $"{invoke} takes {change.Invoke.GetParameters().Length} arguments, not {names.Length}");
+                change.InvokeArgs = names.Select(n => (object)NamedThing(n)).ToArray();
+            }
+        }
+        else if (Str(request, "target") == "window")
         {
             var type = GenTypes.GetTypeInAnyAssembly(Str(request, "window"));
             var window = Find.WindowStack.Windows.FirstOrDefault(w => w.GetType() == type);
@@ -110,6 +189,7 @@ public static partial class Actions
         }
         change.Owner = Str(request, "on") switch
         {
+            "tab" => change.Drawn,
             "window" or "thing" or null => change.Drawn is Window ? change.Drawn : NamedThing(Str(request, "thing")),
             var on when on.StartsWith("comp:") => (NamedThing(Str(request, "thing")) as ThingWithComps)?.AllComps
                 .FirstOrDefault(c => c.GetType().FullName == on.Substring(5))
@@ -129,7 +209,8 @@ public static partial class Actions
     private static void PatchDraw(MethodBase method)
     {
         if (GuiPatched.Add(method))
-            GuiHarmony.Patch(method, postfix: new HarmonyMethod(typeof(Actions), nameof(GuiPostfix)) { priority = Priority.First });
+            GuiHarmony.Patch(method, prefix: new HarmonyMethod(typeof(Actions), nameof(GuiPrefix)),
+                postfix: new HarmonyMethod(typeof(Actions), nameof(GuiPostfix)) { priority = Priority.First });
         // Ours must run first: compat's postfix ends the watch, and a change after it would not be sent.
         var postfixes = Harmony.GetPatchInfo(method).Postfixes;
         var ours = postfixes.First(p => p.owner == GuiHarmony.Id);
@@ -138,13 +219,59 @@ public static partial class Actions
             + string.Join(", ", earlier.Select(p => p.owner)));
     }
 
+    private static bool IsDrawing(GuiChange change, object instance) =>
+        change != null && (change.AnyInstance || ReferenceEquals(instance, change.Drawn));
+
+    // Buttons pressed inside the draw are pressed while it runs.
+    private static void GuiPrefix(object __instance)
+    {
+        if (IsDrawing(pendingChange, __instance)) pendingChange.Drawing = true;
+    }
+
     private static void GuiPostfix(object __instance)
     {
         var change = pendingChange;
-        if (change == null || !ReferenceEquals(__instance, change.Drawn)) return;
+        if (!IsDrawing(change, __instance)) return;
+        change.Drawing = false;
         pendingChange = null;
-        var before = SetPath(change.Owner, change.Path.Split('.'), 0, change.Value, out var after);
-        Emit("gui_set", new { target = change.Target, field = change.Path, before = Show(before), after = Show(after) });
+        try
+        {
+            if (change.ButtonKey != null)
+            {
+                var label = change.ButtonKey.Translate().ToString();
+                Require(change.Pressed, $"{change.Target} drew no button labelled \"{label}\"; its buttons are: "
+                    + string.Join(", ", change.Buttons.Distinct().Select(b => $"\"{b}\"")));
+                Emit("gui_set", new { target = change.Target, button = change.PressedLabel });
+            }
+            else if (change.Invoke != null)
+            {
+                change.Invoke.Invoke(change.Invoke.IsStatic ? null : change.Drawn, change.InvokeArgs);
+                Emit("gui_set", new { target = change.Target, invoked = $"{change.Invoke.DeclaringType?.Name}.{change.Invoke.Name}" });
+            }
+            else
+            {
+                var before = SetPath(change.Owner, change.Path.Split('.'), 0, change.Value, out var after);
+                Emit("gui_set", new { target = change.Target, field = change.Path, before = Show(before), after = Show(after) });
+            }
+        }
+        catch (Exception e)
+        {
+            // Inside the drawn thing's OnGUI: report it rather than break its drawing.
+            FailGui(e is TargetInvocationException { InnerException: { } inner } ? inner : e);
+        }
+    }
+
+    // Widgets.ButtonText while the tab draws: the requested button reports a click, once.
+    private static bool PressButton(string label, ref bool __result)
+    {
+        var change = pendingChange;
+        if (change?.ButtonKey == null || !change.Drawing) return true;
+        change.Buttons.Add(label);
+        if (change.Pressed || !LabelMatches(change.ButtonKey, label)) return true;
+        change.Pressed = true;
+        change.PressedLabel = label;
+        __result = true;
+        return false;
     }
 
     // Sets owner.a.b.c, writing structs back up the path. Returns the old value.
