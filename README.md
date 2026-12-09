@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, press, invoke, designate, inspect, GUI changes |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, press, invoke, designate, inspect, state, GUI changes |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, session state, save/reload and rejoin through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -92,6 +92,33 @@ is signed in to. The runner handles no login, and the item is downloaded, not su
 not change, and Steam keeps the item in the Workshop folder as it keeps a subscribed one. Steam must be running; while
 the download runs it shows the tester as playing RimWorld. A mod Steam cannot download stays in the missing-mods error,
 with the reason.
+
+### The test mod's actions
+
+A suite drives a game through the test mod's debug actions, `Live: <name>`, with `Peer.InvokeAsync`, or
+`Peer.RequestAsync` for an action that reads a request. Each action's doc comment in `src/TestMod` and
+`modules/*/TestMod` says what it takes. Changes every peer must see (spawn, name, research) run as synchronized
+commands; changes a player makes (press, invoke, designate, gui) run from the interface of one peer, so a missing
+sync patch changes only that peer's game.
+
+`snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
+asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
+designations, current jobs (def, load ID, targets), and map, game or world components by full type name, saved
+through `Scribe`. With the multiplayer module, `WaitState` compares the groups on both peers and fails with the
+entries that differ, such as `bills.stove[0].suspended: host false, client true`. After a case suspends the bill of
+a stove from the client:
+
+```csharp
+await WaitState(new JsonObject
+{
+    ["bills"] = new JsonArray("stove"),
+    ["jobs"] = new JsonArray("cook"),
+    ["areas"] = new JsonArray(new JsonObject { ["around"] = "stove", ["radius"] = 3 }),
+    ["components"] = new JsonArray("MyMod.MyMapComponent"),
+}, state => (bool?)state["bills"]!["stove"]![0]!["suspended"] == true);
+```
+
+A component type no loaded mod defines, or one the game holds no instance of, fails the action with the type name.
 
 ### Building
 

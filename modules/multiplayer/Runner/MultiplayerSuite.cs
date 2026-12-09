@@ -68,6 +68,36 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             await Task.Delay(500, ct);
         }
     }
+
+    /// <summary>
+    /// Waits until both peers are healthy and report the same state groups (the test mod's "state" action), and the
+    /// condition holds on the host's report. A difference that outlasts the timeout fails with the entries that differ.
+    /// </summary>
+    /// <param name="request">The groups to report, such as <c>{"bills": ["stove"], "jobs": ["cook"]}</c>.</param>
+    protected async Task<JsonObject[]> WaitState(JsonObject request, Func<JsonObject, bool>? condition = null, int timeoutSeconds = 60)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (true)
+        {
+            await WaitPair(timeoutSeconds: timeoutSeconds);
+            var pair = new[]
+            {
+                await host.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+                await client.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+            };
+            var differences = Acceptance.Differences(pair[0], pair[1], host.Role, client.Role);
+            string last;
+            if (differences.Count > 0)
+                last = "peers differ: " + string.Join("; ", differences.Take(10));
+            else if (condition == null || condition(pair[0]))
+                return pair;
+            else
+                last = "condition not met: " + pair[0].ToJsonString();
+            if (DateTime.UtcNow >= deadline)
+                throw new CaseFailure("Peer state did not converge: " + last);
+            await Task.Delay(500, ct);
+        }
+    }
 }
 
 internal static class MultiplayerAcceptance

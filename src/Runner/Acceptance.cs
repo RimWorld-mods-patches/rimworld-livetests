@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -7,6 +9,50 @@ namespace LiveTests.Runner;
 internal static partial class Acceptance
 {
     public static string Show(IEnumerable<JsonObject> pair) => string.Join(" | ", pair.Select(p => p.ToJsonString()));
+
+    // Saved XML and cells stay readable in a message.
+    private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// The entries two reports disagree on, by path, such as <c>bills.stove[0].suspended: host false, client true</c>.
+    /// An entry one report lacks shows as <c>missing</c>; a long value is cut short.
+    /// </summary>
+    public static List<string> Differences(JsonNode? a, JsonNode? b, string nameA, string nameB)
+    {
+        var found = new List<string>();
+        Walk(a, b, "");
+        return found;
+
+        void Walk(JsonNode? x, JsonNode? y, string path)
+        {
+            if (JsonNode.DeepEquals(x, y)) return;
+            if (x is JsonObject ox && y is JsonObject oy)
+                foreach (var key in ox.Select(p => p.Key).Union(oy.Select(p => p.Key)))
+                    Walk(ox[key], oy[key], path.Length == 0 ? key : path + "." + key);
+            else if (x is JsonArray ax && y is JsonArray ay && ax.Count == ay.Count)
+                for (var i = 0; i < ax.Count; i++)
+                    Walk(ax[i], ay[i], $"{path}[{i}]");
+            else if (x?.GetValueKind() == JsonValueKind.String && y?.GetValueKind() == JsonValueKind.String
+                     && ((string)x!).Contains('\n') && ((string)y!).Contains('\n'))
+            {
+                // Saved XML: the first line that differs.
+                var (lx, ly) = (Lines((string)x!), Lines((string)y!));
+                var line = Enumerable.Range(0, Math.Max(lx.Length, ly.Length)).First(i => i >= lx.Length || i >= ly.Length || lx[i] != ly[i]);
+                found.Add($"{path} line {line + 1}: {nameA} {Brief(lx.ElementAtOrDefault(line))}, {nameB} {Brief(ly.ElementAtOrDefault(line))}");
+            }
+            else
+                found.Add($"{(path.Length == 0 ? "value" : path)}: {nameA} {Brief(x)}, {nameB} {Brief(y)}");
+        }
+
+        static string[] Lines(string text) => text.Replace("\r", "").Split('\n').Select(l => l.Trim()).ToArray();
+
+        // Absent and JSON null both read as null here; an absent key is the commoner case in a report.
+        static string Brief(JsonNode? value)
+        {
+            var text = value?.ToJsonString(Readable) ?? "missing";
+            return text.Length > 200 ? text[..200] + "…" : text;
+        }
+    }
 
     /// <summary>
     /// ERROR/FATAL lines, plus lines with one of the suite's error markers, such as errors a mod's own logger writes

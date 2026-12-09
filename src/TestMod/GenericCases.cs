@@ -399,9 +399,8 @@ public static partial class Actions
             if (request.ValueKind == JsonValueKind.Object && request.TryGetProperty("count", out var defs))
                 foreach (var def in defs.EnumerateArray().Select(d => d.GetString()))
                     counts[def] = map.listerThings.AllThings.Count(t => t.def.defName == def);
-            // Keyed by type: mods' area labels are translations. Allowed areas share a type, so they keep their label.
             foreach (var area in map.areaManager.AllAreas)
-                areas[area is Area_Allowed ? "Area_Allowed/" + area.Label : area.GetType().Name] = area.TrueCount;
+                areas[AreaKey(area)] = area.TrueCount;
             foreach (var group in map.designationManager.AllDesignations.GroupBy(d => d.def.defName))
                 designations[group.Key] = group.Count();
         }
