@@ -239,4 +239,13 @@ public class SuiteTests
         Touch("Game.app", "Contents", "MacOS", name);
         Assert.That(SteamWorkshop.FindLibrary(game.Root), Is.EqualTo(Path.Combine(game.Root, "Game.app", "Contents", "MacOS", name)));
     }
+
+    [Test]
+    public void OnlyJsonLiveLinesAreEvents()
+    {
+        Assert.That((string?)Peer.ParseEvent("[LIVE] {\"phase\": \"snapshot\", \"data\": {}}")?["phase"], Is.EqualTo("snapshot"));
+        Assert.That((string?)Peer.ParseEvent("12:00 [LIVE]  {\"phase\": \"gui\"}")?["phase"], Is.EqualTo("gui"));
+        Assert.That(Peer.ParseEvent("[LIVE] gui request failed: No method Foo:Bar"), Is.Null);
+        Assert.That(Peer.ParseEvent("Some other log line"), Is.Null);
+    }
 }

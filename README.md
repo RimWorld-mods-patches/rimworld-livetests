@@ -117,7 +117,8 @@ await Select(client);           // clears the client's selection
 OnGUI event, where compat and Multiplayer watch it; inside a tab it can also press a button by its label key or
 call a method. A tab is opened for a named thing on one game, as a player opens it. Multiplayer often watches a
 method the tab calls rather than the tab itself, such as the health tab's overview for medical care; `draw` names
-it. Both game windows must be visible, or the case is BLOCKED:
+it. Any call of that method counts, even one drawn for another thing or in another window, so a case must not rely
+on it being the named thing's. Both game windows must be visible, or the case is BLOCKED:
 
 ```csharp
 await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",

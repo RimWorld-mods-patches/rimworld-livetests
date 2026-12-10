@@ -55,7 +55,7 @@ public static partial class Actions
     /// owner: "thing", "comp:Type", "window" or "tab"; "field" a dotted path; "value" a bool, number, def name or string.
     /// Inside a tab, instead of a field: "button" presses the button labelled with the translation of that key, and
     /// "invoke" calls a method ("Type:Method", on the tab when it is the tab's, otherwise static) with "args", names of
-    /// things. For example {"target": "tab", "thing": "cook", "tab": "RimWorld.ITab_Pawn_Health",
+    /// things (the only arguments it takes). With "draw", any call of that method counts, even one for another thing. For example {"target": "tab", "thing": "cook", "tab": "RimWorld.ITab_Pawn_Health",
     /// "draw": "RimWorld.HealthCardUtility:DrawOverviewTab", "on": "thing", "field": "playerSettings.medCare", "value": "NoMeds"}.
     /// </summary>
     [DebugAction(Category, "Live: gui", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -67,7 +67,7 @@ public static partial class Actions
         // What can be checked before the tab draws fails the action itself, with its reason.
         if (Str(request, "target") == "tab") TabOf(request);
         if (Str(request, "button") is { } key)
-            Require(LanguageDatabase.activeLanguage.keyedReplacements.ContainsKey(key), $"No translation has the button key {key}");
+            Require(key.CanTranslate(), $"No translation has the button key {key}");
         if (!guiHooked)
         {
             GuiHarmony.Patch(AccessTools.Method(typeof(UIRoot_Play), nameof(UIRoot_Play.UIRootOnGUI)),
@@ -163,6 +163,8 @@ public static partial class Actions
             {
                 change.Invoke = AccessTools.Method(invoke);
                 Require(change.Invoke != null, $"No method {invoke}; name it as Type:Method");
+                Require(change.Invoke.IsStatic || change.Invoke.DeclaringType!.IsInstanceOfType(opened),
+                    $"{invoke} is neither static nor a method of {opened.GetType().Name}");
                 var names = request.TryGetProperty("args", out var a) ? a.EnumerateArray().Select(x => x.GetString()).ToArray() : Array.Empty<string>();
                 Require(change.Invoke.GetParameters().Length == names.Length, $"{invoke} takes {change.Invoke.GetParameters().Length} arguments, not {names.Length}");
                 change.InvokeArgs = names.Select(n => (object)NamedThing(n)).ToArray();
