@@ -105,10 +105,13 @@ sync patch changes only that peer's game.
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
 designations, current jobs (def, load ID, targets), and map, game or world components by full type name, saved
 through `Scribe`. With the multiplayer module, `WaitState` compares the groups on both peers and fails with the
-entries that differ, such as `bills.stove[0].suspended: host false, client true`. After a case suspends the bill of
-a stove from the client:
+entries that differ, such as `bills.stove[0].suspended: host false, client true`. The groups are only comparable
+while the game is paused: the two reports are taken one after the other, so a running game is at a different tick on
+each peer. If the world or a map still runs on either peer 10 seconds in, `WaitState` fails naming the peer. After
+a case suspends the bill of a stove from the client:
 
 ```csharp
+await host.InvokeAsync("pause", ct);
 await WaitState(new JsonObject
 {
     ["bills"] = new JsonArray("stove"),

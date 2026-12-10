@@ -28,28 +28,43 @@ internal static partial class Acceptance
             if (JsonNode.DeepEquals(x, y)) return;
             if (x is JsonObject ox && y is JsonObject oy)
                 foreach (var key in ox.Select(p => p.Key).Union(oy.Select(p => p.Key)))
-                    Walk(ox[key], oy[key], path.Length == 0 ? key : path + "." + key);
+                {
+                    var keyPath = path.Length == 0 ? key : path + "." + key;
+                    // An absent key and a JSON null read the same through the indexer.
+                    if (ox.ContainsKey(key) != oy.ContainsKey(key))
+                        found.Add($"{keyPath}: {nameA} {(ox.ContainsKey(key) ? Brief(ox[key]) : "missing")}, "
+                            + $"{nameB} {(oy.ContainsKey(key) ? Brief(oy[key]) : "missing")}");
+                    else
+                        Walk(ox[key], oy[key], keyPath);
+                }
             else if (x is JsonArray ax && y is JsonArray ay && ax.Count == ay.Count)
                 for (var i = 0; i < ax.Count; i++)
                     Walk(ax[i], ay[i], $"{path}[{i}]");
             else if (x?.GetValueKind() == JsonValueKind.String && y?.GetValueKind() == JsonValueKind.String
                      && ((string)x!).Contains('\n') && ((string)y!).Contains('\n'))
             {
-                // Saved XML: the first line that differs.
+                // Saved XML: the first line that differs, whitespace included. Strings that differ only in line
+                // endings have no such line and show whole.
                 var (lx, ly) = (Lines((string)x!), Lines((string)y!));
-                var line = Enumerable.Range(0, Math.Max(lx.Length, ly.Length)).First(i => i >= lx.Length || i >= ly.Length || lx[i] != ly[i]);
-                found.Add($"{path} line {line + 1}: {nameA} {Brief(lx.ElementAtOrDefault(line))}, {nameB} {Brief(ly.ElementAtOrDefault(line))}");
+                var line = Enumerable.Range(0, Math.Max(lx.Length, ly.Length))
+                    .Where(i => i >= lx.Length || i >= ly.Length || lx[i] != ly[i]).DefaultIfEmpty(-1).First();
+                found.Add(line < 0
+                    ? $"{path}: {nameA} {Brief(x)}, {nameB} {Brief(y)}"
+                    : $"{path} line {line + 1}: {nameA} {LineAt(lx, line)}, {nameB} {LineAt(ly, line)}");
             }
             else
                 found.Add($"{(path.Length == 0 ? "value" : path)}: {nameA} {Brief(x)}, {nameB} {Brief(y)}");
         }
 
-        static string[] Lines(string text) => text.Replace("\r", "").Split('\n').Select(l => l.Trim()).ToArray();
+        // Untrimmed: two strings that differ only in indentation or a trailing space still differ on a line.
+        static string[] Lines(string text) => text.Replace("\r", "").Split('\n');
 
-        // Absent and JSON null both read as null here; an absent key is the commoner case in a report.
+        static string LineAt(string[] lines, int i) => i < lines.Length ? Brief(lines[i]) : "missing";
+
+        // A value inside an array or a missing array element; object keys are told apart in Walk.
         static string Brief(JsonNode? value)
         {
-            var text = value?.ToJsonString(Readable) ?? "missing";
+            var text = value?.ToJsonString(Readable) ?? "null";
             return text.Length > 200 ? text[..200] + "…" : text;
         }
     }
