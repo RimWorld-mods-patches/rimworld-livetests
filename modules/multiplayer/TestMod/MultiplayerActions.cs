@@ -24,6 +24,15 @@ public static partial class Actions
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
         SetSpeed = SendSpeed;
         SnapshotFields.Add(MultiplayerSnapshot);
+        IgnoreHarnessConfigs();
+    }
+
+    // The request of an action the runner may also invoke without one: a request file left by another action is not
+    // this action's, so only this action's own keys are read.
+    private static System.Text.Json.JsonElement OptionalRequest()
+    {
+        var path = System.Environment.GetEnvironmentVariable("LIVETEST_REQUEST");
+        return string.IsNullOrEmpty(path) || !System.IO.File.Exists(path) ? default : Request();
     }
 
     private static void MultiplayerSnapshot(System.Collections.Generic.Dictionary<string, object> snapshot)
@@ -65,27 +74,40 @@ public static partial class Actions
         }
     }
 
+    /// <summary>
+    /// Hosts the colony on port 30512. With {"sync_configs": true} the server sends the host's mod settings to a
+    /// joining client, which then has to match them; by default it sends none.
+    /// </summary>
     [DebugAction(Category, "Live: host", allowedGameStates = AllowedGameStates.Playing)]
     public static void Host()
     {
+        var request = OptionalRequest();
         Require(MP.Client == null, "Already connected; refusing a second host request");
         Require(Find.Maps.Count == 1, "Host requires a loaded one-map test colony");
         var settings = new ServerSettings
         {
             gameName = "Multiplayer API live tests", direct = true,
             directAddress = "127.0.0.1:30512", lan = false, steam = false,
-            syncConfigs = false, debugMode = true, devModeScope = DevModeScope.Everyone,
+            syncConfigs = request.ValueKind == System.Text.Json.JsonValueKind.Object && Flag(request, "sync_configs"), debugMode = true, devModeScope = DevModeScope.Everyone,
             desyncTraces = false, pauseOnJoin = true, pauseOnDesync = true,
             autosaveInterval = 0, autoJoinPoint = AutoJoinPointFlags.Autosave, asyncTime = true
         };
         Require(HostWindow.HostProgrammatically(settings), "Host startup was rejected");
-        Emit("host_requested", new { port = 30512 });
+        Emit("host_requested", new { port = 30512, sync_configs = settings.syncConfigs });
     }
 
+    /// <summary>
+    /// Joins the host on port 30512. {"configs": "accept"} or {"configs": "decline"} answers the window shown when the
+    /// host syncs configs and this game's mod settings differ, and a join_configs event reports the comparison: decline
+    /// connects anyway with this game's settings; accept saves the host's settings and reports, in "restart", what
+    /// Multiplayer hands the game it restarts, for the runner to restart this one.
+    /// </summary>
     [DebugAction(Category, "Live: join", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Join()
     {
         Require(MP.Client == null, "Already connected; refusing a second join request");
+        var request = OptionalRequest();
+        AnswerConfigs(request.ValueKind == System.Text.Json.JsonValueKind.Object ? Str(request, "configs") : null);
         ClientUtil.DoubleLongEvent(() =>
             ClientUtil.TryConnectWithWindow(ConnectorRegistry.LiteNet("127.0.0.1", 30512), false), "MpConnecting");
         Emit("join_requested", new { port = 30512 });

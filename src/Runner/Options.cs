@@ -23,6 +23,9 @@ internal sealed class Options
           --mod <dir>            a mod folder to load; repeat in load order. It replaces the copy of the same mod that
                                  this program carries, downloads or finds in the Mods and Workshop folders, and a mod
                                  the suite does not need is loaded after the suite's mods
+          --client-config <mod>=<file>
+                                 start the client game with this settings file for a mod, by package ID (or
+                                 <package ID>:<class> for a mod with several Mod classes); repeat for more mods
           --test-mod <dir>       test mod folder (default: the one built into this program)
           --work-dir <dir>       where downloads, state and results go (default: a per-user folder)
           --keep-open            leave the games running afterwards; run `{exe} cleanup` when done
@@ -46,6 +49,8 @@ internal sealed class Options
     public List<string> SuiteNames { get; } = [];
     public string? TestMod { get; private set; }
     public List<string> Mods { get; } = [];
+    /// <summary>Settings files the client game starts with, by mod: --client-config.</summary>
+    public List<(string Mod, string File)> ClientConfigs { get; } = [];
     public string? WorkDir { get; private set; }
     public string? Out { get; private set; }
     public string? PackageId { get; private set; }
@@ -73,6 +78,11 @@ internal sealed class Options
                     break;
                 case "--test-mod": o.TestMod = Value(); break;
                 case "--mod": o.Mods.Add(Value()); break;
+                case "--client-config":
+                    var config = ModConfigs.ParseOption(Value());
+                    if (!File.Exists(config.File)) throw new SetupException($"--client-config: no file {config.File}");
+                    o.ClientConfigs.Add(config);
+                    break;
                 case "--work-dir": o.WorkDir = Value(); break;
                 case "--out": o.Out = Value(); break;
                 case "--port": o.Port = CheckedPort(Value(), "--port"); break;

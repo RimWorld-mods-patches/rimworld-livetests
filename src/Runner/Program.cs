@@ -340,6 +340,8 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         status.SetPhase("setup");
         status.ResetGames();
         suiteDefinition.Preflight();
+        if (options.ClientConfigs.Count > 0 && suiteDefinition.Peers.All(p => p.Role != "client"))
+            throw new SetupException($"--client-config sets the client game's settings, and {suiteDefinition.Name} starts no client");
         Console.WriteLine("Finding the mods the suite needs...");
         var suiteMods = await resolver.ResolveAsync(suiteDefinition.Mods, ct);
         var extraMods = explicitMods.Where(m => suiteMods.All(r => r.PackageId != m.PackageId)
@@ -367,7 +369,8 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             Console.WriteLine($"Linking the mods into {game.ModsDir}...");
             harmonyFolder ??= stager.Stage(harmony!, "harmony");
             var mods = suiteMods.Concat(extraMods).ToList();
-            foreach (var mod in mods) stager.Stage(mod, "mod-" + mod.PackageId);
+            var folders = new Dictionary<string, (string Loaded, string Source)>();
+            foreach (var mod in mods) folders[mod.PackageId.ToLowerInvariant()] = (stager.Stage(mod, "mod-" + mod.PackageId), mod.Path);
             var rimApiFolder = stager.Stage(rimApi, "rimapi");
             stager.Stage(debugActions, "debugactions");
             stager.Stage(testMod, "testmod");
@@ -378,7 +381,8 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                 .. mods.Select(m => m.PackageId), rimApi.PackageId, debugActions.PackageId, testMod.PackageId
             ];
             for (var i = 0; i < peers.Count; i++)
-                peers[i].WriteProfile(game, active, rimApiFolder, windowX: 30 + i * 1050);
+                peers[i].WriteProfile(game, active, rimApiFolder, windowX: 30 + i * 1050,
+                    ModConfigs.Files(PeerConfigs(suiteDefinition.Peers[i]), folders));
 
             string Describe(IEnumerable<ModFolder> list) =>
                 list.Any() ? string.Join(", ", list.Select(m => $"{m.Name} {m.Version}".Trim())) : "none";
@@ -465,6 +469,20 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         Console.WriteLine("Checking the game logs for errors...");
         report.CollectLogErrors(peers, KnownIssue.LoadEmbedded(), suiteDefinition.ErrorMarkers);
         return new SuiteRun(report, report.Write(peers), peers);
+    }
+
+    /// <summary>The settings a game starts with: its suite's, then the files of --client-config for the client.</summary>
+    private Dictionary<string, string> PeerConfigs(PeerSpec spec)
+    {
+        var configs = new Dictionary<string, string>(spec.Configs);
+        if (spec.Role != "client") return configs;
+        foreach (var (mod, file) in options.ClientConfigs)
+        {
+            foreach (var key in configs.Keys.Where(k => k.Split(':')[0].Equals(mod.Split(':')[0], StringComparison.OrdinalIgnoreCase)).ToList())
+                configs.Remove(key);
+            configs[mod] = File.ReadAllText(file);
+        }
+        return configs;
     }
 
     /// <summary>Shows a folder in the desktop's file manager.</summary>

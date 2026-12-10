@@ -14,11 +14,17 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     public static readonly ModRequirement Multiplayer = new("rwmt.multiplayer", "Multiplayer", "https://github.com/rwmt/Multiplayer");
 
-    /// <summary>A suite that loads Multiplayer first, then <paramref name="mods"/>.</summary>
+    /// <summary>
+    /// A suite that loads Multiplayer first, then <paramref name="mods"/>. <paramref name="clientConfigs"/> gives the
+    /// client game mod settings the host does not have (see <see cref="PeerSpec.Configs"/>).
+    /// </summary>
     public static SuiteDefinition Define(string name, string description, ModRequirement[] mods,
-        Func<Peer, Peer, CancellationToken, SuiteBase> create) =>
+        Func<Peer, Peer, CancellationToken, SuiteBase> create, IReadOnlyDictionary<string, string>? clientConfigs = null) =>
         new(name, description, [Multiplayer, .. mods.Where(m => m.PackageId != Multiplayer.PackageId)],
-            [new("host", "MPLiveHost", StartInGame: true), new("client", "MPLiveClient", StartInGame: false)],
+            [
+                new("host", "MPLiveHost", StartInGame: true),
+                new("client", "MPLiveClient", StartInGame: false) { Configs = clientConfigs ?? new Dictionary<string, string>() },
+            ],
             (peers, ct) => create(peers[0], peers[1], ct))
         {
             Preflight = () => Peer.RequireFreeUdpPort(Port),
@@ -38,13 +44,33 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     protected Task<JsonObject[]> Both(Func<Peer, Task<JsonObject>> work) => Each(work);
 
-    protected async Task<JsonNode> Connect()
+    /// <summary>Hosts and joins; the host syncs no mod settings, so each game keeps its own.</summary>
+    protected Task<JsonNode> Connect() => Connect(ConfigSync.Off);
+
+    /// <summary>
+    /// Hosts and joins. With <paramref name="configs"/> other than <see cref="ConfigSync.Off"/> the host syncs its mod
+    /// settings, and the client answers the mismatch window Multiplayer shows when its settings differ: Accept takes the
+    /// host's settings and restarts the client, which joins again, as "Fix and restart" does; Decline connects anyway
+    /// with the client's own. The evidence holds the join_configs event: whether the settings matched, and which
+    /// mods' differed.
+    /// </summary>
+    protected async Task<JsonNode> Connect(ConfigSync configs)
     {
-        await host.InvokeAsync("host", ct);
+        await host.RequestAsync("host", "host_requested", new JsonObject { ["sync_configs"] = configs != ConfigSync.Off }, ct);
         // Hosting is asynchronous: wait for the actual playing state before joining.
         await Until(async () => (bool?)(await host.SnapshotAsync(ct))["connected"] == true, 60, "Host did not start");
-        await client.InvokeAsync("join", ct);
-        return Arr(await WaitPair());
+        if (configs == ConfigSync.Off)
+        {
+            await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+            return Arr(await WaitPair());
+        }
+        var answer = await client.RequestAsync("join", "join_configs",
+            new JsonObject { ["configs"] = configs == ConfigSync.Accept ? "accept" : "decline" }, ct, timeoutSeconds: 120);
+        if (answer["restart"] is JsonObject restart)
+            await client.RestartAsync(restart.ToDictionary(v => v.Key, v => (string)v.Value!), ct);
+        // A restarted client joins by itself, as Multiplayer's restart makes it, and loads the world again.
+        var pair = await WaitPair(timeoutSeconds: answer["restart"] == null ? 60 : 300);
+        return new JsonObject { ["join_configs"] = answer.DeepClone(), ["peers"] = Arr(pair) };
     }
 
     protected async Task<JsonObject[]> WaitPair(Func<JsonObject[], bool>? condition = null, int timeoutSeconds = 60)
@@ -115,6 +141,17 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             await Task.Delay(500, ct);
         }
     }
+}
+
+/// <summary>Whether the host syncs its mod settings, and how a client whose settings differ answers.</summary>
+internal enum ConfigSync
+{
+    /// <summary>The host sends no settings, so a client never compares them: each game keeps its own.</summary>
+    Off,
+    /// <summary>The client takes the host's settings and restarts.</summary>
+    Accept,
+    /// <summary>The client connects anyway, keeping its own settings.</summary>
+    Decline,
 }
 
 internal static class MultiplayerAcceptance
