@@ -94,7 +94,7 @@ public static class Program
                 Console.WriteLine("Clean.");
                 return ExitCodes.Pass;
             }
-            if (options.Port is { } port)
+            if (options.DashboardPort(Environment.GetEnvironmentVariable(Options.PortVariable)) is { } port)
             {
                 dashboard = Dashboard.Start(port, status);
                 // A link only: the runner opens no browser tab. A person clicks it; an agent decides whether to show it.

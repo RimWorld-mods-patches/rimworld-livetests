@@ -29,7 +29,7 @@ internal sealed class Options
           --no-open              do not open the results folder at the end (never opened when output is
                                  redirected; links are only printed)
           --port <n>             serve a live dashboard of the run at http://127.0.0.1:<n>/ (localhost on
-                                 Windows) while it runs
+                                 Windows) while it runs (default: the LIVETESTS_PORT environment variable, if set)
           --verbose              show stack traces for unexpected errors
 
         Build commands:
@@ -75,10 +75,7 @@ internal sealed class Options
                 case "--mod": o.Mods.Add(Value()); break;
                 case "--work-dir": o.WorkDir = Value(); break;
                 case "--out": o.Out = Value(); break;
-                case "--port":
-                    o.Port = int.TryParse(Value(), out var port) && port is > 0 and < 65536 ? port
-                        : throw new SetupException($"--port needs a port number from 1 to 65535, not {args[i]}");
-                    break;
+                case "--port": o.Port = CheckedPort(Value(), "--port"); break;
                 case "--keep-open": o.KeepOpen = true; break;
                 case "--no-open": o.NoOpen = true; break;
                 case "--verbose": o.Verbose = true; break;
@@ -95,6 +92,20 @@ internal sealed class Options
             throw new SetupException("fetch needs a package ID");
         return o;
     }
+
+    /// <summary>The environment variable that gives the dashboard's port when --port does not.</summary>
+    public const string PortVariable = "LIVETESTS_PORT";
+
+    /// <summary>
+    /// The dashboard's port: --port, else <paramref name="variable"/>, the value of LIVETESTS_PORT, which a tester sets
+    /// on their own machine to keep the dashboard at one address run after run. Null serves none.
+    /// </summary>
+    public int? DashboardPort(string? variable) =>
+        Port ?? (string.IsNullOrWhiteSpace(variable) ? null : CheckedPort(variable.Trim(), PortVariable));
+
+    private static int CheckedPort(string value, string source) =>
+        int.TryParse(value, out var port) && port is > 0 and < 65536 ? port
+            : throw new SetupException($"{source} needs a port number from 1 to 65535, not {value}");
 
     /// <summary>The suites to run, in the order named, each once: the first suite when none is named.</summary>
     public IReadOnlyList<SuiteDefinition> SelectSuites(IReadOnlyList<SuiteDefinition> all)

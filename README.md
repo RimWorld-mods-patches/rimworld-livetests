@@ -213,7 +213,8 @@ printed, and the result. With several suites, each can be folded; until you scro
 active suite and keeps the running case in view. The runner prints the link and opens no browser tab, nor the issue
 link at the end; an agent that drives a run shows the page if it wants to. `/api/status` returns the same state as
 JSON. The server stops with the runner, and an open page keeps the last state it got; it reloads when a new run serves
-the same port, so a page left open follows run after run.
+the same port, so a page left open follows run after run. To keep it at one address without passing `--port` each
+time, set the `LIVETESTS_PORT` environment variable on your machine; `--port` still wins.
 
 It finds RimWorld through Steam, or `--game`. Every change outside its work folder is journaled before it is made,
 and undone at the end of the run, on Ctrl+C or a closed window, on the next start, or by `cleanup`:

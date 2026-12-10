@@ -19,6 +19,17 @@ public class DashboardTests
     }
 
     [Test]
+    public void PortVariableServesTheDashboardWhenPortIsNotGiven()
+    {
+        Assert.That(Options.Parse([]).DashboardPort(null), Is.Null);
+        Assert.That(Options.Parse([]).DashboardPort(" "), Is.Null);
+        Assert.That(Options.Parse([]).DashboardPort(" 8124 "), Is.EqualTo(8124));
+        Assert.That(Options.Parse(["--port", "8123"]).DashboardPort("8124"), Is.EqualTo(8123));
+        var e = Assert.Throws<SetupException>(() => Options.Parse([]).DashboardPort("web"));
+        Assert.That(e!.Message, Does.Contain("LIVETESTS_PORT"));
+    }
+
+    [Test]
     public void TeeCopiesWholeLinesAndPassesTextThrough()
     {
         var status = new RunStatus();
@@ -127,7 +138,7 @@ public class DashboardTests
             // A name that only resolves to this machine through someone else's DNS is not served.
             using var foreign = new HttpRequestMessage(HttpMethod.Get, dashboard.Url + "api/status");
             foreign.Headers.Host = "rebind.example:" + port;
-            Assert.That((await http.SendAsync(foreign)).IsSuccessStatusCode, Is.False);
+            Assert.That(await IsServedAsync(http, foreign), Is.False);
         }
         finally
         {
@@ -171,6 +182,23 @@ public class DashboardTests
         finally
         {
             first.DisposeAsync().AsTask().Wait();
+        }
+    }
+
+    // Windows' HTTP service refuses a name it does not serve itself: 400, then it closes the connection. Where a network
+    // filter, such as an antivirus web shield, holds back a response that closes the connection, the 400 never arrives,
+    // and the service resets the connection when its send times out, after 15 s. Either way the request is not served.
+    private static async Task<bool> IsServedAsync(HttpClient http, HttpRequestMessage request)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var response = await http.SendAsync(request, timeout.Token);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
+        {
+            return false;
         }
     }
 
