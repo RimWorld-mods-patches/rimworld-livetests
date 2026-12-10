@@ -24,7 +24,11 @@ public static partial class Actions
         Find.Selector.ClearSelection();
         foreach (var thing in things)
             Find.Selector.Select(thing, playSound: false, forceDesignatorDeselect: false);
-        Emit("selected", new { selected = Selected() });
+        // Vanilla can select something other than what was asked for (a select proxy, things on different maps, a repeated
+        // name, the 200 limit); a case would then go on with the wrong selection, so fail instead.
+        var selected = Selected();
+        Require(selected.SequenceEqual(names), $"Selected [{string.Join(", ", selected)}], not [{string.Join(", ", names)}]");
+        Emit("selected", new { selected });
     }
 
     // Things by name, other selections (zones, plans) by their text. Null outside a game.
