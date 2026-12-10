@@ -85,6 +85,26 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     {
         await host.InvokeAsync("pause", ct);
         var before = await WaitPair(p => p.All(MultiplayerAcceptance.Paused), PauseGraceSeconds);
+        return await WarmJoinFromAsync(before);
+    }
+
+    /// <summary>
+    /// Brings the client back into the host's game after a failed case, whatever state it was left in: desynced, apart
+    /// from the host without a desync, or still in sync. It is a warm join, so the next case starts from a fresh join
+    /// point at the current tick, with a new client game and the host's game reloaded from it. A rejoin would instead
+    /// replay every command since the last join point, which can desync again.
+    /// </summary>
+    protected async Task<JsonNode> ResyncClientAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        JsonObject? hostSnapshot = null;
+        await Until(async () => MultiplayerAcceptance.Paused(hostSnapshot = await host.SnapshotAsync(ct)), PauseGraceSeconds,
+            "The host's game did not pause");
+        return await WarmJoinFromAsync([hostSnapshot!, await client.SnapshotAsync(ct)]);
+    }
+
+    private async Task<JsonNode> WarmJoinFromAsync(JsonObject[] before)
+    {
         await client.EventAsync("disconnect", "disconnected", ct);
         await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60,
             "The host still lists the client after it disconnected");

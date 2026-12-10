@@ -172,6 +172,12 @@ await host.InvokeAsync("resume", ct);  // the host's butcher runs the bill, so i
 await WarmJoinAsync();                  // the client joins with an empty cache, at the current tick
 ```
 
+After a failed case, `ResyncClientAsync` brings the client back the same way, from whatever state the case left it in:
+desynced, apart from the host without a desync, or still in sync. It only needs the host's game paused. The next case
+then starts from a fresh join point, with a new client game and the host's game reloaded, so neither keeps what the
+failed case left in unsaved state. Prefer it to `rejoin`, whose replay of every command since the last join point can
+desync again.
+
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
 designations, current jobs (def, load ID, targets, and the queued targets and counts that hold a bill job's
