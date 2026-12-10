@@ -22,7 +22,9 @@ public static partial class Actions
     /// "designations", named things: the designations on them and on their cell;
     /// "jobs", named pawns: their current job's def, load ID and targets;
     /// "components", full type names: the map, game and world components of that type, saved through
-    /// Scribe. A name no loaded type has, or a type with no component, fails the action with the name.
+    /// Scribe. A name no loaded type has, or a type with no component, fails the action with the name;
+    /// "defs", a list of {"def": def type, such as "RecipeDef", "name": def name, "fields": dotted paths}: the fields'
+    /// values, keyed "RecipeDef/Make_StoneBlocksGranite", for mods that write defs from their settings.
     /// For example {"bills": ["stove"], "jobs": ["cook"], "components": ["RimWorld.MapComponent_X"]}.
     /// </summary>
     [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -48,7 +50,20 @@ public static partial class Actions
             state["jobs"] = Names(jobs).ToDictionary(n => n, n => CurrentJob(n));
         if (request.TryGetProperty("components", out var components))
             state["components"] = Names(components).ToDictionary(n => n, n => (object)Components(n));
+        if (request.TryGetProperty("defs", out var defs))
+            state["defs"] = defs.EnumerateArray().Select(DefFields).ToDictionary(d => d.Key, d => (object)d.Fields);
         Emit("state", state);
+    }
+
+    private static (string Key, Dictionary<string, string> Fields) DefFields(JsonElement entry)
+    {
+        var typeName = Str(entry, "def");
+        var type = GenTypes.GetTypeInAnyAssembly(typeName ?? "");
+        Require(type != null && typeof(Def).IsAssignableFrom(type), $"No def type {typeName}");
+        var def = GenDefDatabase.GetDefSilentFail(type, Str(entry, "name") ?? "", false);
+        Require(def != null, $"No {type.Name} {Str(entry, "name")}");
+        Require(entry.TryGetProperty("fields", out var fields), $"Say which \"fields\" of {def.defName} to report");
+        return ($"{type.Name}/{def.defName}", Names(fields).ToDictionary(f => f, f => Show(GetPath(def, f.Split('.'), 0))));
     }
 
     private static IEnumerable<string> Names(JsonElement list) => list.EnumerateArray().Select(n => n.GetString()).Distinct();

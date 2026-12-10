@@ -16,8 +16,8 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs) |
-| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, session state, save/reload and rejoin through join points |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings |
+| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload and rejoin through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
 | `pins.json` | The mods every run loads: Harmony, RIMAPI, RIMAPI Debug Actions |
@@ -139,6 +139,24 @@ await OpenRightClickMenu(client, "meal");          // options and keys, nothing 
 await RightClick(client, "meal", "ConsumeThing");  // the cook eats the meal, on both peers
 ```
 
+`setting` sets or reads a mod's setting on one game, never synchronized: settings are each player's own. It sets a
+field of the mod's `ModSettings` by a dotted path, static fields included, and writes the mod's settings file as its
+settings window does when it closes; `XmlSetting` does the same for a key XML Extensions keeps. With `window: true`
+the mod's settings window then opens, draws one OnGUI event, as for mods that apply settings while their window
+draws, and closes; the case is BLOCKED if the game draws nothing. Each game starts with its own Config folder; a
+suite gives the client settings the host does not have through `PeerSpec.Configs` (`MultiplayerSuite.Define`'s
+`clientConfigs`), and a tester through `--client-config`. With the multiplayer module, `Connect(ConfigSync.Accept)`
+makes the host sync its settings and the client take them when they differ, restarting it as Multiplayer's
+"Fix and restart" does; `ConfigSync.Decline` connects anyway, and `Connect()` syncs none:
+
+```csharp
+// The client starts with fun_police off: clientConfigs = { ["avilmask.commonsense"] = "<SettingsBlock>…</SettingsBlock>" }
+await Connect(ConfigSync.Accept);                                      // the client restarts with the host's settings
+await ReadSetting(client, "avilmask.commonsense", "fun_police");       // "after": "True", as on the host
+await SetSetting(client, "avilmask.commonsense", "safe_wander", true); // the host's stays false
+await SetSetting(host, "avilmask.commonsense", "clean_gizmo", true, window: true); // "draws": 1, "open": false
+```
+
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
 designations, current jobs (def, load ID, targets), and map, game or world components by full type name, saved
@@ -190,7 +208,8 @@ To update, change `LiveTestsHarnessCommit` and `LiveTestsHarnessVersion`, and co
 ## The runner
 
 ```
-<executable> [--suite <name>[,<name>...]|all] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]... [--keep-open] [--port <n>]
+<executable> [--suite <name>[,<name>...]|all] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]...
+             [--client-config <mod>=<file>]... [--keep-open] [--port <n>]
 <executable> cleanup
 ```
 
@@ -215,6 +234,10 @@ link at the end; an agent that drives a run shows the page if it wants to. `/api
 JSON. The server stops with the runner, and an open page keeps the last state it got; it reloads when a new run serves
 the same port, so a page left open follows run after run. To keep it at one address without passing `--port` each
 time, set the `LIVETESTS_PORT` environment variable on your machine; `--port` still wins.
+
+`--client-config <mod>=<file>` starts the client game of a suite with a settings file for a mod, by package ID, such
+as one copied from your own game's Config folder; it replaces settings the suite gives that mod. The runner names the
+file as RimWorld does, after the mod's `Verse.Mod` class; a mod with several takes `<package ID>:<class>`.
 
 It finds RimWorld through Steam, or `--game`. Every change outside its work folder is journaled before it is made,
 and undone at the end of the run, on Ctrl+C or a closed window, on the next start, or by `cleanup`:

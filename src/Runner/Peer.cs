@@ -42,7 +42,9 @@ internal sealed partial class Peer : IDisposable
         ApiPort = FreeTcpPort();
     }
 
-    public void WriteProfile(GameInstall game, IEnumerable<string> activeMods, string rimApiFolder, int windowX)
+    /// <param name="modConfigs">Mod settings files to start with, by file name under Config.</param>
+    public void WriteProfile(GameInstall game, IEnumerable<string> activeMods, string rimApiFolder, int windowX,
+        IReadOnlyDictionary<string, string>? modConfigs = null)
     {
         var config = Path.Combine(Profile, "Config");
         Directory.CreateDirectory(config);
@@ -63,13 +65,35 @@ internal sealed partial class Peer : IDisposable
             Fields(("serverIP", "localhost"), ("serverPort", ApiPort), ("enableLogging", "true"), ("loggingLevel", 1),
                 ("enableCaching", "false"), ("cacheLogStatistics", "false")))))
             .Save(Path.Combine(config, $"Mod_{rimApiFolder}_RIMAPI_Mod.xml"));
+        foreach (var (file, contents) in modConfigs ?? new Dictionary<string, string>())
+            File.WriteAllText(Path.Combine(config, file), contents);
     }
 
     private static IEnumerable<XElement> Fields(params (string Name, object Value)[] fields) =>
         fields.Select(f => new XElement(f.Name, f.Value));
 
-    public void Launch(GameInstall game, string runDir, string username, bool quickTest)
+    private (GameInstall Game, string RunDir, string Username, bool QuickTest)? launched;
+
+    public void Launch(GameInstall game, string runDir, string username, bool quickTest) =>
+        Launch(game, runDir, username, quickTest, new Dictionary<string, string>(), append: false);
+
+    /// <summary>
+    /// Stops the game and starts it again as it was first started, with <paramref name="environment"/> added, such as
+    /// what a mod hands the game it restarts itself. The log goes on after what the first game wrote.
+    /// </summary>
+    public async Task RestartAsync(IReadOnlyDictionary<string, string> environment, CancellationToken ct)
     {
+        var (game, runDir, username, quickTest) = launched ?? throw new InvalidOperationException($"The {Role} game was never started");
+        Console.WriteLine($"{Role}: restarting...");
+        Stop(TimeSpan.FromSeconds(10));
+        Launch(game, runDir, username, quickTest, environment, append: true);
+        await WaitReadyAsync(quickTest, TimeSpan.FromMinutes(6), ct);
+    }
+
+    private void Launch(GameInstall game, string runDir, string username, bool quickTest,
+        IReadOnlyDictionary<string, string> environment, bool append)
+    {
+        launched = (game, runDir, username, quickTest);
         // Current 1.7 builds ignore -logFile and log to stdout, so stdout becomes the log; older builds write here.
         // -NoFileLog keeps the .NET builds from also rotating and writing the player's own Logs/Player.log.
         string[] args =
@@ -88,7 +112,7 @@ internal sealed partial class Peer : IDisposable
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
             foreach (var arg in args) info.ArgumentList.Add(arg);
-            logWriter = new StreamWriter(new FileStream(LogPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+            logWriter = new StreamWriter(new FileStream(LogPath, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
                 new UTF8Encoding(false)) { AutoFlush = true };
         }
         else
@@ -96,7 +120,8 @@ internal sealed partial class Peer : IDisposable
             // The shell points stdout at the log and execs the game under the same PID, so the log keeps
             // filling after the runner exits (--keep-open) or dies; a pipe would close with the runner.
             info = new ProcessStartInfo("/bin/sh");
-            foreach (var arg in new[] { "-c", "exec \"$0\" \"$@\" >\"$LIVETEST_LOG\" 2>&1", game.Executable }.Concat(args))
+            var redirect = append ? ">>" : ">";
+            foreach (var arg in new[] { "-c", $"exec \"$0\" \"$@\" {redirect}\"$LIVETEST_LOG\" 2>&1", game.Executable }.Concat(args))
                 info.ArgumentList.Add(arg);
             info.Environment["LIVETEST_LOG"] = LogPath;
         }
@@ -105,6 +130,7 @@ internal sealed partial class Peer : IDisposable
         info.Environment["SteamAppId"] = GameInstall.SteamAppId;
         info.Environment["LIVETEST_REQUEST"] = RequestPath;
         info.Environment["LIVETEST_ROLE"] = Role;
+        foreach (var (name, value) in environment) info.Environment[name] = value;
         process = new Process { StartInfo = info };
         if (logWriter != null)
         {
@@ -288,10 +314,10 @@ internal sealed partial class Peer : IDisposable
     public Task<JsonObject> SnapshotAsync(CancellationToken ct) => EventAsync("snapshot", "snapshot", ct);
 
     /// <summary>Invokes one of the generic actions with its request, and waits for its event.</summary>
-    public Task<JsonObject> RequestAsync(string action, string phase, JsonObject request, CancellationToken ct)
+    public Task<JsonObject> RequestAsync(string action, string phase, JsonObject request, CancellationToken ct, int timeoutSeconds = 15)
     {
         File.WriteAllText(RequestPath, request.ToJsonString());
-        return EventAsync(action, phase, ct);
+        return EventAsync(action, phase, ct, timeoutSeconds);
     }
 
     private const string EventMarker = "[LIVE] ";

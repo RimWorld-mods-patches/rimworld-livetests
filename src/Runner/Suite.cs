@@ -31,7 +31,15 @@ internal sealed record ModRequirement(string PackageId, string Name, string Sour
 
 /// <summary>One game of a run.</summary>
 /// <param name="StartInGame">Starts in a quicktest colony; otherwise the game waits in the main menu.</param>
-internal sealed record PeerSpec(string Role, string Username, bool StartInGame);
+internal sealed record PeerSpec(string Role, string Username, bool StartInGame)
+{
+    /// <summary>
+    /// Mod settings the game starts with, as the XML of a settings file (a <c>SettingsBlock</c>), by the package ID of
+    /// a mod the suite loads, or &lt;package ID&gt;:&lt;class&gt; for one with several <c>Verse.Mod</c> classes. Every
+    /// game has its own Config folder, so settings given to one game only are that game's.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Configs { get; init; } = new Dictionary<string, string>();
+}
 
 /// <summary>A named suite: the mods it loads after the DLC, in load order, and the games it starts.</summary>
 internal sealed record SuiteDefinition(string Name, string Description, ModRequirement[] Mods, PeerSpec[] Peers,
@@ -166,12 +174,41 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         return GuiRequest(peer, request);
     }
 
+    /// <summary>
+    /// Sets a mod's setting on one game only and writes its settings file, as a player does in its settings window:
+    /// <paramref name="field"/> is a dotted path on the mod's <c>ModSettings</c>, static fields included. With
+    /// <paramref name="window"/>, the mod's settings window then opens, draws once, as for mods that apply settings while
+    /// it draws, and closes. Reports the value before and after.
+    /// </summary>
+    protected Task<JsonObject> SetSetting(Peer peer, string mod, string field, JsonNode value, bool window = false)
+    {
+        var request = new JsonObject { ["mod"] = mod, ["field"] = field, ["value"] = value.DeepClone(), ["window"] = window };
+        return window ? WaitDrawn(peer, "setting", "setting", request) : peer.RequestAsync("setting", "setting", request, ct);
+    }
+
+    /// <summary>A mod's setting on one game, in "after".</summary>
+    protected Task<JsonObject> ReadSetting(Peer peer, string mod, string field) =>
+        peer.RequestAsync("setting", "setting", new JsonObject { ["mod"] = mod, ["field"] = field }, ct);
+
+    /// <summary>
+    /// Sets, or with no value reads, a setting XML Extensions keeps for a mod (by its mod ID there) on one game.
+    /// </summary>
+    protected Task<JsonObject> XmlSetting(Peer peer, string xmlMod, string key, string? value = null)
+    {
+        var request = new JsonObject { ["xml_mod"] = xmlMod, ["key"] = key };
+        if (value != null) request["value"] = value;
+        return peer.RequestAsync("setting", "setting", request, ct);
+    }
+
     /// <summary>A gui request on one game, which waits for the game to draw it.</summary>
-    protected async Task<JsonObject> GuiRequest(Peer peer, JsonObject request)
+    protected Task<JsonObject> GuiRequest(Peer peer, JsonObject request) => WaitDrawn(peer, "gui", "gui_set", request);
+
+    /// <summary>An action that waits for the game to draw something: BLOCKED when the game draws nothing.</summary>
+    private async Task<JsonObject> WaitDrawn(Peer peer, string action, string phase, JsonObject request)
     {
         try
         {
-            return await peer.RequestAsync("gui", "gui_set", request, ct);
+            return await peer.RequestAsync(action, phase, request, ct);
         }
         catch (TimeoutException)
         {

@@ -68,23 +68,27 @@ public static partial class Actions
         if (Str(request, "target") == "tab") TabOf(request);
         if (Str(request, "button") is { } key)
             Require(key.CanTranslate(), $"No translation has the button key {key}");
-        if (!guiHooked)
-        {
-            GuiHarmony.Patch(AccessTools.Method(typeof(UIRoot_Play), nameof(UIRoot_Play.UIRootOnGUI)),
-                postfix: new HarmonyMethod(typeof(Actions), nameof(DrainGui)));
-            foreach (var button in AccessTools.GetDeclaredMethods(typeof(Widgets)).Where(m => m.Name == nameof(Widgets.ButtonText)
-                         && m.ReturnType == typeof(bool) && m.GetParameters() is [{ ParameterType.Name: nameof(Rect) }, { ParameterType: var label }, ..]
-                         && label == typeof(string)))
-                GuiHarmony.Patch(button, prefix: new HarmonyMethod(typeof(Actions), nameof(PressButton)));
-            guiHooked = true;
-        }
+        Require(settingWindow == null, "A settings window request is still pending");
+        HookGui();
         guiEvents = 0;
         lastGuiError = null;
         GuiRequests.Enqueue(request);
     }
 
+    private static void HookGui()
+    {
+        if (guiHooked) return;
+        GuiHarmony.Patch(AccessTools.Method(typeof(UIRoot_Play), nameof(UIRoot_Play.UIRootOnGUI)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(DrainGui)));
+        foreach (var button in AccessTools.GetDeclaredMethods(typeof(Widgets)).Where(m => m.Name == nameof(Widgets.ButtonText)
+                     && m.ReturnType == typeof(bool) && m.GetParameters() is [{ ParameterType.Name: nameof(Rect) }, { ParameterType: var label }, ..]
+                     && label == typeof(string)))
+            GuiHarmony.Patch(button, prefix: new HarmonyMethod(typeof(Actions), nameof(PressButton)));
+        guiHooked = true;
+    }
+
     /// <summary>
-    /// Whether OnGUI ran since the last gui request, and why the request failed, if it did. On RimWorld 1.7's engine a
+    /// Whether OnGUI ran since the last gui request or settings window, and why the request failed, if it did. On RimWorld 1.7's engine a
     /// covered or hidden game window gets no OnGUI, so a request waits until the window is shown.
     /// </summary>
     [DebugAction(Category, "Live: gui status", allowedGameStates = AllowedGameStates.Invalid)]
@@ -109,6 +113,7 @@ public static partial class Actions
         guiEvents++;
         try
         {
+            DrainSettingWindow();
             if (GuiRequests.Count > 0) StartGui(GuiRequests.Dequeue());
             if (pendingChange != null && --pendingChange.FramesLeft <= 0)
             {
