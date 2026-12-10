@@ -61,6 +61,7 @@ public static partial class Actions
             ["game_tick"] = Current.ProgramState != ProgramState.Playing ? -1 : Find.TickManager.TicksGame,
             ["current_map"] = Current.Game == null ? -1 : Find.CurrentMap?.uniqueID ?? -1,
             ["dlc"] = ActiveDlc(),
+            ["selected"] = Selected(),
         };
         foreach (var add in SnapshotFields) add(snapshot);
         Emit("snapshot", snapshot);

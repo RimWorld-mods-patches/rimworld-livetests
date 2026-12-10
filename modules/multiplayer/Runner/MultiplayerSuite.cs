@@ -31,6 +31,9 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// <summary>Snapshot fields both peers must agree on in every pair check.</summary>
     protected virtual string[] FixtureKeys => [];
 
+    /// <summary>How long <see cref="WaitState"/> waits for a game that still runs to stop.</summary>
+    protected const int PauseGraceSeconds = 10;
+
     protected bool FixturesEqual(JsonObject a, JsonObject b) => MultiplayerAcceptance.FixturesEqual(a, b, FixtureKeys);
 
     protected Task<JsonObject[]> Both(Func<Peer, Task<JsonObject>> work) => Each(work);
@@ -68,10 +71,59 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             await Task.Delay(500, ct);
         }
     }
+
+    /// <summary>
+    /// Waits until both peers are healthy and report the same state groups (the test mod's "state" action), and the
+    /// condition holds on the host's report. A difference that outlasts the timeout fails with the entries that differ.
+    /// The game must be paused on both peers (<c>InvokeAsync("pause")</c>): the two reports are taken one after the
+    /// other, so a running game is never at the same tick on both. A game still running after
+    /// <see cref="PauseGraceSeconds"/>, time for a pause command to reach both peers, fails naming the peer.
+    /// </summary>
+    /// <param name="request">The groups to report, such as <c>{"bills": ["stove"], "jobs": ["cook"]}</c>.</param>
+    protected async Task<JsonObject[]> WaitState(JsonObject request, Func<JsonObject, bool>? condition = null, int timeoutSeconds = 60)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        var pauseDeadline = DateTime.UtcNow.AddSeconds(Math.Min(PauseGraceSeconds, timeoutSeconds));
+        while (true)
+        {
+            var remaining = Math.Max(1, (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalSeconds));
+            var snapshots = await WaitPair(timeoutSeconds: remaining);
+            var running = new[] { host, client }.Where((_, i) => !MultiplayerAcceptance.Paused(snapshots[i])).Select(p => p.Role).ToList();
+            if (running.Count > 0)
+            {
+                if (DateTime.UtcNow >= pauseDeadline)
+                    throw new CaseFailure($"WaitState compares a paused game, but it runs on the {string.Join(" and the ", running)}; "
+                        + "pause before comparing state: " + Acceptance.Show(snapshots));
+                await Task.Delay(500, ct);
+                continue;
+            }
+            var pair = new[]
+            {
+                await host.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+                await client.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+            };
+            var differences = Acceptance.Differences(pair[0], pair[1], host.Role, client.Role);
+            string last;
+            if (differences.Count > 0)
+                last = "peers differ: " + string.Join("; ", differences.Take(10));
+            else if (condition == null || condition(pair[0]))
+                return pair;
+            else
+                last = "condition not met: " + pair[0].ToJsonString();
+            if (DateTime.UtcNow >= deadline)
+                throw new CaseFailure("Peer state did not converge: " + last);
+            await Task.Delay(500, ct);
+        }
+    }
 }
 
 internal static class MultiplayerAcceptance
 {
+    /// <summary>The world clock and every map's clock are stopped.</summary>
+    public static bool Paused(JsonObject snapshot) =>
+        (bool?)snapshot["world_paused"] == true && snapshot["maps"] is JsonArray maps
+        && maps.All(m => (bool?)m?["paused"] == true);
+
     public static bool FixturesEqual(JsonObject a, JsonObject b, IEnumerable<string> keys) =>
         keys.All(k => JsonNode.DeepEquals(a[k], b[k]));
 

@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, press, invoke, designate, inspect, GUI changes |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs) |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, session state, save/reload and rejoin through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -92,6 +92,74 @@ is signed in to. The runner handles no login, and the item is downloaded, not su
 not change, and Steam keeps the item in the Workshop folder as it keeps a subscribed one. Steam must be running; while
 the download runs it shows the tester as playing RimWorld. A mod Steam cannot download stays in the missing-mods error,
 with the reason.
+
+### The test mod's actions
+
+A suite drives a game through the test mod's debug actions, `Live: <name>`, with `Peer.InvokeAsync`, or
+`Peer.RequestAsync` for an action that reads a request. Each action's doc comment in `src/TestMod` and
+`modules/*/TestMod` says what it takes. Changes every peer must see (spawn, name, research) run as synchronized
+commands; changes a player makes (press, invoke, designate, gui) run from the interface of one peer, so a missing
+sync patch changes only that peer's game.
+
+`select` replaces one game's selection with named things, as a player's clicks would, and is never synchronized:
+each player has their own selection, and so does each peer. A mod that acts on the selection then acts on that
+peer's. The snapshot reports each game's `selected` things, and with the multiplayer module its `received_commands`,
+so a case can tell that an action sent no command. The action fails if the game selects anything other than the
+named things, in order. Selecting a thing on a map the peer is not looking at switches that peer to that map, as in
+vanilla:
+
+```csharp
+await Select(client, "cook");   // the host's selection is left as it was
+await Select(client);           // clears the client's selection
+```
+
+`gui` changes what only a drawn interface can: a field while a gizmo, a window or an inspect tab draws, in a real
+OnGUI event, where compat and Multiplayer watch it; inside a tab it can also press a button by its label key or
+call a method. A tab is opened for a named thing on one game, as a player opens it. Multiplayer often watches a
+method the tab calls rather than the tab itself, such as the health tab's overview for medical care; `draw` names
+it. Any call of that method counts, even one drawn for another thing or in another window, so a case must not rely
+on it being the named thing's. Both game windows must be visible, or the case is BLOCKED:
+
+```csharp
+await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",
+    new JsonObject { ["on"] = "thing", ["field"] = "playerSettings.medCare", ["value"] = "NoMeds" },
+    draw: "RimWorld.HealthCardUtility:DrawOverviewTab");
+```
+
+`right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and
+those mods add, and chooses one by the label key of its translation, so a case reads the same in every language. It
+can also open the menu and close it unchosen, which reports each option's key. Unlike a real click, the menu always
+opens, even where a click would run an auto-take option at once, and it is never drawn, so drawing patches and an
+open menu's periodic rebuild of its options are not exercised. A label's first letter matches in either case. A key
+no option has fails with the options and keys there are:
+
+```csharp
+await Select(client, "cook");
+await OpenRightClickMenu(client, "meal");          // options and keys, nothing chosen
+await RightClick(client, "meal", "ConsumeThing");  // the cook eats the meal, on both peers
+```
+
+`snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
+asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
+designations, current jobs (def, load ID, targets), and map, game or world components by full type name, saved
+through `Scribe`. With the multiplayer module, `WaitState` compares the groups on both peers and fails with the
+entries that differ, such as `bills.stove[0].suspended: host false, client true`. The groups are only comparable
+while the game is paused: the two reports are taken one after the other, so a running game is at a different tick on
+each peer. If the world or a map still runs on either peer 10 seconds in, `WaitState` fails naming the peer. After
+a case suspends the bill of a stove from the client:
+
+```csharp
+await host.InvokeAsync("pause", ct);
+await WaitState(new JsonObject
+{
+    ["bills"] = new JsonArray("stove"),
+    ["jobs"] = new JsonArray("cook"),
+    ["areas"] = new JsonArray(new JsonObject { ["around"] = "stove", ["radius"] = 3 }),
+    ["components"] = new JsonArray("MyMod.MyMapComponent"),
+}, state => (bool?)state["bills"]!["stove"]![0]!["suspended"] == true);
+```
+
+A component type no loaded mod defines, or one the game holds no instance of, fails the action with the type name.
 
 ### Building
 

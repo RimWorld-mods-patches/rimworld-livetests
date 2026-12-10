@@ -43,6 +43,13 @@ public class AcceptanceTests
         Assert.Throws<CaseFailure>(() => MultiplayerAcceptance.AssertPair([Peer(), other], FixtureKeys));
     }
 
+    [TestCase("""{"world_paused":true,"maps":[{"paused":true},{"paused":true}]}""", true)]
+    [TestCase("""{"world_paused":false,"maps":[{"paused":true}]}""", false)]
+    [TestCase("""{"world_paused":true,"maps":[{"paused":true},{"paused":false}]}""", false)]
+    [TestCase("""{"world_paused":null,"maps":null}""", false)]
+    public void StateIsComparedOnlyWhenEveryClockIsStopped(string snapshot, bool paused) =>
+        Assert.That(MultiplayerAcceptance.Paused(JsonNode.Parse(snapshot)!.AsObject()), Is.EqualTo(paused));
+
     [Test]
     public void NetworkErrorsInsideInfoAreNotHidden()
     {
@@ -65,6 +72,77 @@ public class AcceptanceTests
         Assert.That(KnownIssue.Match(KnownIssue.LoadEmbedded(), error)?.Id, Is.EqualTo("startup-scroll-before-prefs"));
         Assert.That(KnownIssue.Match(KnownIssue.LoadEmbedded(),
             "01:00:00 ERROR Root level exception in OnGUI(): System.NullReferenceException: boom | at Mod.Draw()"), Is.Null);
+    }
+
+    private static JsonObject State() => JsonNode.Parse("""
+        {"tick":100,"bills":{"stove":[{"load_id":"Bill_CookMealSimple_1","suspended":false}]},
+         "work":{"cook":{"Cooking":1,"Hauling":3}},"designations":{"tree":["CutPlant"]},
+         "jobs":{"cook":{"def":"DoBill","load_id":7,"targets":["stove",null,null]}},"components":{"X":{"game":"<x/>"}}}
+        """)!.AsObject();
+
+    [Test]
+    public void EqualStateHasNoDifferences() => Assert.That(Acceptance.Differences(State(), State(), "host", "client"), Is.Empty);
+
+    [TestCase("bills.stove[0].suspended", "true", "bills.stove[0].suspended: host false, client true")]
+    [TestCase("work.cook.Cooking", "0", "work.cook.Cooking: host 1, client 0")]
+    [TestCase("jobs.cook.targets[0]", "\"(10, 0, 12)\"", "jobs.cook.targets[0]: host \"stove\", client \"(10, 0, 12)\"")]
+    [TestCase("components.X.game", "\"<x a=\\\"1\\\"/>\"", "components.X.game: host \"<x/>\", client \"<x a=\\\"1\\\"/>\"")]
+    public void DifferencesNameTheEntry(string path, string value, string expected)
+    {
+        var client = State();
+        var parts = path.Replace("[", ".[").Split('.');
+        JsonNode node = client;
+        foreach (var part in parts[..^1])
+            node = part.StartsWith('[') ? node[int.Parse(part[1..^1])]! : node[part]!;
+        var last = parts[^1];
+        if (last.StartsWith('[')) node[int.Parse(last[1..^1])] = JsonNode.Parse(value);
+        else node[last] = JsonNode.Parse(value);
+        Assert.That(Acceptance.Differences(State(), client, "host", "client"), Is.EqualTo(new[] { expected }));
+    }
+
+    [Test]
+    public void SavedXmlDifferencesNameTheFirstLine()
+    {
+        var (host, client) = (State(), State());
+        host["components"]!["X"]!["game"] = "<x>\r\n  <a>1</a>\r\n  <b>2</b>\r\n</x>";
+        client["components"]!["X"]!["game"] = "<x>\r\n  <a>1</a>\r\n  <b>3</b>\r\n</x>";
+        Assert.That(Acceptance.Differences(host, client, "host", "client"),
+            Is.EqualTo(new[] { "components.X.game line 3: host \"  <b>2</b>\", client \"  <b>3</b>\"" }));
+    }
+
+    [TestCase("<x>\n  <a/>\n</x>", "<x>\n<a/>\n</x>", "components.X.game line 2: host \"  <a/>\", client \"<a/>\"")]
+    [TestCase("<x>\n<a/> \n</x>", "<x>\n<a/>\n</x>", "components.X.game line 2: host \"<a/> \", client \"<a/>\"")]
+    [TestCase("<x>\n<a/>\n</x>", "<x>\n<a/>\n</x>\n", "components.X.game line 4: host missing, client \"\"")]
+    [TestCase("<x>\r\n<a/>\r\n</x>", "<x>\n<a/>\n</x>", "components.X.game: host \"<x>\\r\\n<a/>\\r\\n</x>\", client \"<x>\\n<a/>\\n</x>\"")]
+    public void SavedXmlDifferingOnlyInWhitespaceIsReported(string hostXml, string clientXml, string expected)
+    {
+        var (host, client) = (State(), State());
+        host["components"]!["X"]!["game"] = hostXml;
+        client["components"]!["X"]!["game"] = clientXml;
+        Assert.That(Acceptance.Differences(host, client, "host", "client"), Is.EqualTo(new[] { expected }));
+    }
+
+    [Test]
+    public void NullAndMissingDiffer()
+    {
+        var (host, client) = (JsonNode.Parse("""{"jobs":{"cook":null}}"""), JsonNode.Parse("""{"jobs":{}}"""));
+        Assert.That(Acceptance.Differences(host, client, "host", "client"), Is.EqualTo(new[] { "jobs.cook: host null, client missing" }));
+    }
+
+    [Test]
+    public void DifferencesNameEntriesOnOnePeerOnly()
+    {
+        var client = State();
+        client["designations"]!["tree"] = new JsonArray();
+        client["bills"]!["stove"]!.AsArray().Add(JsonNode.Parse("""{"load_id":"Bill_CookMealSimple_2","suspended":false}"""));
+        client["work"]!.AsObject().Remove("cook");
+        Assert.That(Acceptance.Differences(State(), client, "host", "client"), Is.EqualTo(new[]
+        {
+            "bills.stove: host [{\"load_id\":\"Bill_CookMealSimple_1\",\"suspended\":false}], client "
+                + "[{\"load_id\":\"Bill_CookMealSimple_1\",\"suspended\":false},{\"load_id\":\"Bill_CookMealSimple_2\",\"suspended\":false}]",
+            "work.cook: host {\"Cooking\":1,\"Hauling\":3}, client missing",
+            "designations.tree: host [\"CutPlant\"], client []",
+        }));
     }
 
     [Test]

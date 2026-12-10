@@ -274,10 +274,8 @@ internal sealed partial class Peer : IDisposable
         {
             foreach (var line in tail.ReadNewLines())
             {
-                var index = line.IndexOf(EventMarker, StringComparison.Ordinal);
-                if (index < 0) continue;
-                var value = JsonNode.Parse(line[(index + EventMarker.Length)..]);
-                if ((string?)value?["phase"] != phase) continue;
+                var value = ParseEvent(line);
+                if (value == null || (string?)value["phase"] != phase) continue;
                 evidence.Add((JsonNode)new JsonObject { ["peer"] = Role, ["event"] = value.DeepClone() });
                 return value["data"]!.AsObject();
             }
@@ -297,6 +295,15 @@ internal sealed partial class Peer : IDisposable
     }
 
     private const string EventMarker = "[LIVE] ";
+
+    /// <summary>The event a log line carries, or null for any other line.</summary>
+    internal static JsonNode? ParseEvent(string line)
+    {
+        var index = line.IndexOf(EventMarker, StringComparison.Ordinal);
+        // Events are JSON; the test mod's own messages, such as a failed gui request's error, are not.
+        if (index < 0 || !line.AsSpan(index + EventMarker.Length).TrimStart().StartsWith("{")) return null;
+        return JsonNode.Parse(line[(index + EventMarker.Length)..]);
+    }
 
     public bool LogContains(string text)
     {
