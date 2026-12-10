@@ -104,7 +104,9 @@ sync patch changes only that peer's game.
 `select` replaces one game's selection with named things, as a player's clicks would, and is never synchronized:
 each player has their own selection, and so does each peer. A mod that acts on the selection then acts on that
 peer's. The snapshot reports each game's `selected` things, and with the multiplayer module its `received_commands`,
-so a case can tell that an action sent no command:
+so a case can tell that an action sent no command. The action fails if the game selects anything other than the
+named things, in order. Selecting a thing on a map the peer is not looking at switches that peer to that map, as in
+vanilla:
 
 ```csharp
 await Select(client, "cook");   // the host's selection is left as it was
