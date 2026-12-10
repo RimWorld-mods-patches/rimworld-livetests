@@ -219,9 +219,10 @@ startingGame: StartingGame.Vanilla                                   // vanilla'
   and game version starts on the same map. Mods that generate things change the map, but the same list always gives
   the same map, and a game update may change it. When a case fails because of its map, another seed is a fix.
 - `NoThreats` fires no incidents from the storyteller: no raids, and no traders, wanderers or quests either. A case can
-  still fire one itself. The choice is saved with the game, so it holds in every game. The map is generated without
-  cave hives or violent temples. Hostile and dormant pawns, hives and hostile buildings are cleared before the first
-  case. A suite that tests a mod's raids or quests turns it off.
+  still fire one itself. The choice is saved with the game, so it holds in every game and after every load. Every map,
+  the first and any generated later, is made without cave hives or violent temples. Hostile and dormant pawns, hives
+  and hostile buildings are cleared from the first before the first case. A suite that tests a mod's raids or quests
+  turns it off.
 
 The snapshot's `world` reports the seed, the starting tile, a hash of the first map's terrain, the starting colonists'
 names and, with `NoThreats`, what was removed.

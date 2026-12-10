@@ -34,6 +34,21 @@ public sealed class StartingGame : GameComponent
         colonists ??= new List<string>();
         removed ??= new List<string>();
     }
+
+    // A difficulty that is not custom is rebuilt from its def on load, and every game loads the colony at least once:
+    // the host reloads it when it starts hosting, and a joining game loads the host's.
+    public override void LoadedGame()
+    {
+        if (noThreats) KeepThreatsOff(Find.Storyteller.difficulty);
+    }
+
+    // Read while a map is generated and when quests are made.
+    internal static void KeepThreatsOff(Difficulty difficulty)
+    {
+        difficulty.allowCaveHives = false;
+        difficulty.allowViolentQuests = false;
+        difficulty.peacefulTemples = true;
+    }
 }
 
 /// <summary>
@@ -79,12 +94,8 @@ internal static class StartingGameSetup
         var component = Current.Game.GetComponent<StartingGame>();
         component.seed = seed;
         component.noThreats = noThreats;
-        if (!noThreats) return;
-        // The map is not generated yet; these are read while it is.
-        var difficulty = Find.Storyteller.difficulty;
-        difficulty.allowCaveHives = false;
-        difficulty.allowViolentQuests = false;
-        difficulty.peacefulTemples = true;
+        // The map is not generated yet.
+        if (noThreats) StartingGame.KeepThreatsOff(Find.Storyteller.difficulty);
     }
 
     private static void AfterInit()

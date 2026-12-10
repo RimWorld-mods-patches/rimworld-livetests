@@ -156,7 +156,11 @@ public static partial class Actions
             foreach (var type in types) pawn.workSettings.SetPriority(type, 1);
         }
         pawn.equipment?.DestroyAllEquipment();
-        if (weapon != null) pawn.equipment.AddEquipment((ThingWithComps)ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(weapon)));
+        if (weapon != null)
+        {
+            var weaponDef = DefDatabase<ThingDef>.GetNamed(weapon);
+            pawn.equipment.AddEquipment((ThingWithComps)ThingMaker.MakeThing(weaponDef, GenStuff.DefaultStuffFor(weaponDef)));
+        }
         pawn.needs.rest.CurLevel = 1f;
         pawn.needs.food.CurLevel = 1f;
         if (joy >= 0f && pawn.needs.joy != null) pawn.needs.joy.CurLevel = joy;

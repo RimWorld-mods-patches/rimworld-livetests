@@ -51,8 +51,9 @@ internal sealed record PeerSpec(string Role, string Username, bool StartInGame)
 /// and game version starts on the same map.
 /// </param>
 /// <param name="NoThreats">
-/// Fires no incident at all: no raids, and no traders, wanderers or quests either. The map is generated without cave
-/// hives or violent temples, and is cleared of hostile and dormant pawns, hives and hostile buildings before play.
+/// Fires no incident at all: no raids, and no traders, wanderers or quests either. Every map is generated without cave
+/// hives or violent temples, and the first is cleared of hostile and dormant pawns, hives and hostile buildings before
+/// play.
 /// </param>
 internal sealed record StartingGame(string? Seed = null, bool NoThreats = false)
 {
