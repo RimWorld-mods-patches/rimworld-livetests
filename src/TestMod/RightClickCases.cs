@@ -19,7 +19,10 @@ public static partial class Actions
     /// and reports the options' labels. With "pick", chooses the option whose label is the translation of that key
     /// ("text", when given, must also be in the label, to tell apart options of the same key); with "open_only",
     /// opens the menu and closes it without choosing, and also reports each option's label key. A key no option has
-    /// fails the action with the keys of the options there are.
+    /// fails the action with the keys of the options there are. Unlike a real right click, the menu always opens: when
+    /// the click has an auto-take option (FloatMenuMakerMap.GetAutoTakeOption), a real click runs it without a menu,
+    /// which "open_only" does not do. The menu is added and removed in the same call, so it is never drawn and its
+    /// options are not rebuilt as an open menu's are; "pick" rebuilds them once, as vanilla does before choosing.
     /// For example {"at": "meal", "pick": "ConsumeThing"}.
     /// </summary>
     [DebugAction(Category, "Live: right click", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -28,6 +31,7 @@ public static partial class Actions
         RequireInterface("Right-click from the interface, like a player");
         var request = Request();
         var at = Str(request, "at");
+        Require(at != null, "Say which named thing to right-click with \"at\"");
         var target = NamedThing(at);
         Require(target is { Spawned: true }, $"{at} is not spawned");
         Require(target.Map == Find.CurrentMap, $"{at} is not on the map this peer is looking at");
@@ -70,7 +74,8 @@ public static partial class Actions
     private static readonly Dictionary<string, Regex> LabelPatterns = new();
 
     // The key's text with each argument, such as {0} or {PAWN_labelShort}, matching anything. A label may go on after
-    // it, such as a disabled option's reason.
+    // it, such as a disabled option's reason. The first letter matches in either case, as vanilla capitalizes some
+    // labels after translating them.
     private static bool LabelMatches(string key, string label)
     {
         if (!LabelPatterns.TryGetValue(key, out var pattern))
@@ -78,8 +83,10 @@ public static partial class Actions
             // A key no translation has matches no label, so the action lists the keys there are.
             if (!LanguageDatabase.activeLanguage.keyedReplacements.TryGetValue(key, out var replacement)) return false;
             var template = replacement.value;
-            pattern = LabelPatterns[key] = new Regex("^" + string.Join(".*?", Regex.Split(template, @"\{[^}]*\}").Select(Regex.Escape)),
-                RegexOptions.Singleline);
+            var parts = Regex.Split(template, @"\{[^}]*\}").Select(Regex.Escape).ToArray();
+            if (template.Length > 0 && char.IsLetter(template[0]))
+                parts[0] = $"(?i:{parts[0][0]})" + parts[0].Substring(1);
+            pattern = LabelPatterns[key] = new Regex("^" + string.Join(".*?", parts), RegexOptions.Singleline);
         }
         return pattern.IsMatch(label);
     }
@@ -87,8 +94,13 @@ public static partial class Actions
     // The key of the translation a label was made from: of those it matches, the one with the most text of its own.
     private static string OptionKey(string label) => LanguageDatabase.activeLanguage.keyedReplacements
         .Where(p => !p.Value.isPlaceholder && p.Value.value is { Length: > 0 } value
-            && (value.StartsWith("{") || label.StartsWith(value.Split('{')[0], StringComparison.Ordinal)))
+            && (value.StartsWith("{") || StartsWithAnyCase(label, value.Split('{')[0])))
         .Select(p => (p.Key, Text: Regex.Replace(p.Value.value, @"\{[^}]*\}", "").Length))
         .Where(p => p.Text > 0 && LabelMatches(p.Key, label))
         .OrderByDescending(p => p.Text).Select(p => p.Key).FirstOrDefault();
+
+    // Whether a label starts with a text, its first letter in either case.
+    private static bool StartsWithAnyCase(string label, string text) => text.Length == 0
+        || label.Length >= text.Length && char.ToUpperInvariant(label[0]) == char.ToUpperInvariant(text[0])
+        && string.CompareOrdinal(label, 1, text, 1, text.Length - 1) == 0;
 }

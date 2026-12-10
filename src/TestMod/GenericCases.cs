@@ -55,6 +55,7 @@ public static partial class Actions
 
     private static Thing NamedThing(string name)
     {
+        Require(name != null, "The request is missing the name of a thing, or gives it as something other than a string");
         Require(Named.ids.TryGetValue(name, out var id), $"No thing named {name}");
         return ById(id);
     }

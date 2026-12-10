@@ -104,7 +104,9 @@ sync patch changes only that peer's game.
 `select` replaces one game's selection with named things, as a player's clicks would, and is never synchronized:
 each player has their own selection, and so does each peer. A mod that acts on the selection then acts on that
 peer's. The snapshot reports each game's `selected` things, and with the multiplayer module its `received_commands`,
-so a case can tell that an action sent no command:
+so a case can tell that an action sent no command. The action fails if the game selects anything other than the
+named things, in order. Selecting a thing on a map the peer is not looking at switches that peer to that map, as in
+vanilla:
 
 ```csharp
 await Select(client, "cook");   // the host's selection is left as it was
@@ -125,8 +127,10 @@ await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",
 
 `right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and
 those mods add, and chooses one by the label key of its translation, so a case reads the same in every language. It
-can also open the menu and close it unchosen, which reports each option's key. A key no option has fails with the
-options and keys there are:
+can also open the menu and close it unchosen, which reports each option's key. Unlike a real click, the menu always
+opens, even where a click would run an auto-take option at once, and it is never drawn, so drawing patches and an
+open menu's periodic rebuild of its options are not exercised. A label's first letter matches in either case. A key
+no option has fails with the options and keys there are:
 
 ```csharp
 await Select(client, "cook");
