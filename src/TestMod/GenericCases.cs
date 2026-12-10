@@ -110,6 +110,68 @@ public static partial class Actions
         Emit("spawned", new { name, id = pawn.thingIDNumber, def = pawn.def.defName, downed = pawn.Downed });
     }
 
+    /// <summary>
+    /// Makes "name", a new player colonist, whatever colonists the game started with: with "violent" one capable of
+    /// violence, and able to do every work type in "work" (such as ["Hunting"]); with "only" those are its only work, at
+    /// priority 1. It is never downed, rested and fed, and has "joy" recreation when given (0 to 1). It wears what a
+    /// colonist is generated with and holds no weapon, or the weapon def "weapon". It spawns on a free cell near the
+    /// named thing "near", or near the map's centre.
+    /// </summary>
+    [DebugAction(Category, "Live: colonist", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void ColonistRequest()
+    {
+        var request = Request();
+        var work = request.TryGetProperty("work", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Select(w => w.ValueKind == JsonValueKind.String ? w.GetString() : w.GetRawText()).ToArray()
+            : new string[0];
+        foreach (var type in work)
+            Require(DefDatabase<WorkTypeDef>.GetNamedSilentFail(type) != null, $"Unknown work type {type}; is its mod loaded?");
+        var weapon = Str(request, "weapon");
+        Require(weapon == null || DefDatabase<ThingDef>.GetNamedSilentFail(weapon) is { IsWeapon: true }, $"{weapon} is not a weapon");
+        var joy = request.TryGetProperty("joy", out var value) && value.ValueKind == JsonValueKind.Number ? value.GetSingle() : -1f;
+        Require(joy is -1f or >= 0f and <= 1f, $"joy is a level from 0 to 1, not {joy}");
+        MakeColonist(Str(request, "name"), Str(request, "near"), Flag(request, "violent"), work, Flag(request, "only"), weapon, joy);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void MakeColonist(string name, string near, bool violent, string[] work, bool only, string weapon, float joy)
+    {
+        RequireSynchronized("Making a colonist must be synchronized");
+        Require(name != null && !Named.ids.ContainsKey(name), $"{name ?? "A colonist without a name"} already exists");
+        var center = near == null ? null : NamedThing(near);
+        Require(center == null || center.Spawned, $"{near} is not spawned");
+        var map = center?.Map ?? Find.Maps.First();
+        var types = work.Select(w => DefDatabase<WorkTypeDef>.GetNamed(w)).ToList();
+        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            canGeneratePawnRelations: false, mustBeCapableOfViolence: violent, dontGiveWeapon: true,
+            validatorPreGear: p => types.All(t => !p.WorkTypeIsDisabled(t))));
+        // The generator gives up on its validator after many tries rather than fail.
+        Require(types.All(t => !pawn.WorkTypeIsDisabled(t)) && !(violent && pawn.WorkTagIsDisabled(WorkTags.Violent)) && !pawn.Downed,
+            $"Could not generate a colonist able to do {string.Join(", ", work.Concat(violent ? new[] { "violence" } : new string[0]))}");
+        if (only)
+        {
+            pawn.workSettings.EnableAndInitialize();
+            foreach (var type in DefDatabase<WorkTypeDef>.AllDefs)
+                if (!pawn.WorkTypeIsDisabled(type)) pawn.workSettings.SetPriority(type, 0);
+            foreach (var type in types) pawn.workSettings.SetPriority(type, 1);
+        }
+        pawn.equipment?.DestroyAllEquipment();
+        if (weapon != null) pawn.equipment.AddEquipment((ThingWithComps)ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(weapon)));
+        pawn.needs.rest.CurLevel = 1f;
+        pawn.needs.food.CurLevel = 1f;
+        if (joy >= 0f && pawn.needs.joy != null) pawn.needs.joy.CurLevel = joy;
+        var from = center?.Position ?? map.Center;
+        var cell = GenRadial.RadialCellsAround(from, center == null ? 40 : 10, false)
+            .Where(c => c.InBounds(map) && c.Standable(map) && !c.Fogged(map) && c.GetFirstPawn(map) == null
+                && (center != null || map.reachability.CanReachColony(c)))
+            .DefaultIfEmpty(IntVec3.Invalid)
+            .First();
+        Require(cell.IsValid, $"No free cell near {near ?? "the map's centre"} for {name}");
+        GenSpawn.Spawn(pawn, cell, map);
+        Named.ids[name] = pawn.thingIDNumber;
+        Emit("spawned", new { name, id = pawn.thingIDNumber, def = pawn.def.defName, downed = pawn.Downed, colonist = pawn.Name.ToStringFull });
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     /// <param name="materials">
     /// For a frame, how many times its cost it holds. A failed construction drops half of a frame's materials, rounded at

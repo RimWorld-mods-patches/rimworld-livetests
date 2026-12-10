@@ -202,6 +202,46 @@ await WaitState(new JsonObject
 
 A component type no loaded mod defines, or one the game holds no instance of, fails the action with the type name.
 
+### A predictable starting game
+
+Vanilla's quicktest, which starts the colony, picks a new world, map and colonists on every run, and its storyteller
+sends raids. A case that passes on one map can fail on the next, because no colonist can shoot or mechanoids wake up in
+a ruin. So a suite starts from `SuiteDefinition.StartingGame` instead, by default `StartingGame.For(<suite name>)`: the
+suite's name as the seed, and no threats. It applies to the game that starts in a colony; a game that joins gets that
+colony. A suite picks another start with `StartingGame` (`startingGame` in `MultiplayerSuite.Define`):
+
+```csharp
+startingGame: new StartingGame(Seed: "other-map", NoThreats: true)  // another fixed map
+startingGame: StartingGame.Vanilla                                   // vanilla's quicktest, threats included
+```
+
+- `Seed` builds the world, the starting tile, the colonists and the map from the seed. Every run with the same mod list
+  and game version starts on the same map. Mods that generate things change the map, but the same list always gives
+  the same map, and a game update may change it. When a case fails because of its map, another seed is a fix.
+- `NoThreats` fires no incidents from the storyteller: no raids, and no traders, wanderers or quests either. A case can
+  still fire one itself. The choice is saved with the game, so it holds in every game. The map is generated without
+  cave hives or violent temples. Hostile and dormant pawns, hives and hostile buildings are cleared before the first
+  case. A suite that tests a mod's raids or quests turns it off.
+
+The snapshot's `world` reports the seed, the starting tile, a hash of the first map's terrain, the starting colonists'
+names and, with `NoThreats`, what was removed.
+
+When a case needs a colonist who can do something, it makes one with `colonist` instead of picking one from the colony.
+`violent` asks for one capable of violence, and `work` lists the work types it must be able to do. `only` makes those
+its only work, `weapon` names a weapon def for it to hold, and `joy` sets its recreation. The colonist is rested, fed
+and never downed. An unknown work type fails the action:
+
+```csharp
+await host.RequestAsync("colonist", "spawned", new JsonObject
+{
+    ["name"] = "shooter", ["near"] = "range", ["violent"] = true, ["weapon"] = "Gun_Revolver",
+}, ct);
+await host.RequestAsync("colonist", "spawned", new JsonObject
+{
+    ["name"] = "cook", ["work"] = new JsonArray("Cooking"), ["only"] = true,
+}, ct);
+```
+
 ### Building
 
 ```sh

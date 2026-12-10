@@ -41,6 +41,37 @@ internal sealed record PeerSpec(string Role, string Username, bool StartInGame)
     public IReadOnlyDictionary<string, string> Configs { get; init; } = new Dictionary<string, string>();
 }
 
+/// <summary>
+/// How the game that starts in a colony builds it. A suite starts by default from its own name as the seed with no
+/// threats; <see cref="Vanilla"/> starts vanilla's quicktest, which picks a new world, map and colonists every run and
+/// turns threats on. A game that joins gets the colony from the game it joins.
+/// </summary>
+/// <param name="Seed">
+/// Builds the world, the starting tile, the colonists and the map from this seed, so every run with the same mod list
+/// and game version starts on the same map.
+/// </param>
+/// <param name="NoThreats">
+/// Fires no incident at all: no raids, and no traders, wanderers or quests either. The map is generated without cave
+/// hives or violent temples, and is cleared of hostile and dormant pawns, hives and hostile buildings before play.
+/// </param>
+internal sealed record StartingGame(string? Seed = null, bool NoThreats = false)
+{
+    /// <summary>Vanilla's quicktest: a new map every run, and the storyteller's incidents.</summary>
+    public static readonly StartingGame Vanilla = new();
+
+    /// <summary>The default: the same map every run for the same mod list and game version, and no incidents.</summary>
+    public static StartingGame For(string suite) => new(suite, NoThreats: true);
+
+    /// <summary>The test mod's command-line arguments, after -quicktest.</summary>
+    public string[] Arguments()
+    {
+        // GenCommandLine splits an argument at '=' and drops one with more than two parts.
+        if (Seed != null && (Seed.Length == 0 || Seed.Contains('=') || Seed.Any(char.IsWhiteSpace)))
+            throw new ArgumentException($"A starting game's seed must be a word without '=', not \"{Seed}\"");
+        return [.. Seed == null ? [] : new[] { "-livetests-seed=" + Seed }, .. NoThreats ? new[] { "-livetests-no-threats" } : []];
+    }
+}
+
 /// <summary>A named suite: the mods it loads after the DLC, in load order, and the games it starts.</summary>
 internal sealed record SuiteDefinition(string Name, string Description, ModRequirement[] Mods, PeerSpec[] Peers,
     Func<IReadOnlyList<Peer>, CancellationToken, SuiteBase> Create)
@@ -52,6 +83,13 @@ internal sealed record SuiteDefinition(string Name, string Description, ModRequi
 
     /// <summary>Text that marks a log line as an error even below ERROR level.</summary>
     public string[] ErrorMarkers { get; init; } = [];
+
+    /// <summary>How the game that starts in a colony builds it: by default from the suite's name, with no threats.</summary>
+    public StartingGame StartingGame { get; init; } = StartingGame.For(Name);
+
+    /// <summary>The arguments a game of this suite starts with after its own.</summary>
+    public string[] GameArguments(PeerSpec peer) =>
+        peer.StartInGame ? ["-quicktest", .. StartingGame.Arguments()] : [];
 }
 
 /// <summary>

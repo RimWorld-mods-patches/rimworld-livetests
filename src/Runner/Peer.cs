@@ -72,10 +72,11 @@ internal sealed partial class Peer : IDisposable
     private static IEnumerable<XElement> Fields(params (string Name, object Value)[] fields) =>
         fields.Select(f => new XElement(f.Name, f.Value));
 
-    private (GameInstall Game, string RunDir, string Username, bool QuickTest)? launched;
+    private (GameInstall Game, string RunDir, string Username, string[] GameArgs)? launched;
 
-    public void Launch(GameInstall game, string runDir, string username, bool quickTest) =>
-        Launch(game, runDir, username, quickTest, new Dictionary<string, string>(), append: false);
+    /// <param name="gameArgs">Arguments after the runner's own, such as -quicktest to start in a colony.</param>
+    public void Launch(GameInstall game, string runDir, string username, string[] gameArgs) =>
+        Launch(game, runDir, username, gameArgs, new Dictionary<string, string>(), append: false);
 
     /// <summary>
     /// Stops the game and starts it again as it was first started, with <paramref name="environment"/> added, such as
@@ -83,24 +84,24 @@ internal sealed partial class Peer : IDisposable
     /// </summary>
     public async Task RestartAsync(IReadOnlyDictionary<string, string> environment, CancellationToken ct)
     {
-        var (game, runDir, username, quickTest) = launched ?? throw new InvalidOperationException($"The {Role} game was never started");
+        var (game, runDir, username, gameArgs) = launched ?? throw new InvalidOperationException($"The {Role} game was never started");
         Console.WriteLine($"{Role}: restarting...");
         Stop(TimeSpan.FromSeconds(10));
-        Launch(game, runDir, username, quickTest, environment, append: true);
-        await WaitReadyAsync(quickTest, TimeSpan.FromMinutes(6), ct);
+        Launch(game, runDir, username, gameArgs, environment, append: true);
+        await WaitReadyAsync(gameArgs.Contains("-quicktest"), TimeSpan.FromMinutes(6), ct);
     }
 
-    private void Launch(GameInstall game, string runDir, string username, bool quickTest,
+    private void Launch(GameInstall game, string runDir, string username, string[] gameArgs,
         IReadOnlyDictionary<string, string> environment, bool append)
     {
-        launched = (game, runDir, username, quickTest);
+        launched = (game, runDir, username, gameArgs);
         // Current 1.7 builds ignore -logFile and log to stdout, so stdout becomes the log; older builds write here.
         // -NoFileLog keeps the .NET builds from also rotating and writing the player's own Logs/Player.log.
         string[] args =
         [
             "-savedatafolder=" + Profile, "-logFile", Path.ChangeExtension(LogPath, ".engine.log"), "-NoFileLog",
             "-username=" + username,
-            .. quickTest ? new[] { "-quicktest" } : []
+            .. gameArgs
         ];
         File.WriteAllText(Path.Combine(runDir, "steam_appid.txt"), GameInstall.SteamAppId);
         ProcessStartInfo info;

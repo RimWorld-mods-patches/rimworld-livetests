@@ -16,11 +16,14 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     /// <summary>
     /// A suite that loads Multiplayer first, then <paramref name="mods"/>. <paramref name="clientConfigs"/> gives the
-    /// client game mod settings the host does not have (see <see cref="PeerSpec.Configs"/>).
+    /// client game mod settings the host does not have (see <see cref="PeerSpec.Configs"/>). <paramref name="startingGame"/>
+    /// builds the host's colony, by default from the suite's name with no threats; the client gets it when it joins.
     /// </summary>
     public static SuiteDefinition Define(string name, string description, ModRequirement[] mods,
-        Func<Peer, Peer, CancellationToken, SuiteBase> create, IReadOnlyDictionary<string, string>? clientConfigs = null) =>
-        new(name, description, [Multiplayer, .. mods.Where(m => m.PackageId != Multiplayer.PackageId)],
+        Func<Peer, Peer, CancellationToken, SuiteBase> create, IReadOnlyDictionary<string, string>? clientConfigs = null,
+        StartingGame? startingGame = null)
+    {
+        var suite = new SuiteDefinition(name, description, [Multiplayer, .. mods.Where(m => m.PackageId != Multiplayer.PackageId)],
             [
                 new("host", "MPLiveHost", StartInGame: true),
                 new("client", "MPLiveClient", StartInGame: false) { Configs = clientConfigs ?? new Dictionary<string, string>() },
@@ -31,6 +34,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             // Multiplayer's logger writes network errors inside INFO lines.
             ErrorMarkers = ["INFO MpServerLog Error:"],
         };
+        return startingGame == null ? suite : suite with { StartingGame = startingGame };
+    }
 
     protected readonly Peer host = hostPeer, client = clientPeer;
 
