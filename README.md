@@ -115,8 +115,10 @@ await Select(client);           // clears the client's selection
 
 `right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and
 those mods add, and chooses one by the label key of its translation, so a case reads the same in every language. It
-can also open the menu and close it unchosen, which reports each option's key. A key no option has fails with the
-options and keys there are:
+can also open the menu and close it unchosen, which reports each option's key. Unlike a real click, the menu always
+opens, even where a click would run an auto-take option at once, and it is never drawn, so drawing patches and an
+open menu's periodic rebuild of its options are not exercised. A label's first letter matches in either case. A key
+no option has fails with the options and keys there are:
 
 ```csharp
 await Select(client, "cook");
