@@ -31,8 +31,13 @@ public static partial class Actions
         var request = Request();
         var state = new Dictionary<string, object> { ["tick"] = Find.TickManager.TicksGame };
         if (request.TryGetProperty("areas", out var areas))
-            state["areas"] = areas.EnumerateArray().ToDictionary(a => Str(a, "around"),
-                a => (object)AreaCells(Str(a, "around"), a.TryGetProperty("radius", out var r) ? r.GetInt32() : 2));
+            state["areas"] = areas.EnumerateArray().Select(a =>
+            {
+                var around = a.ValueKind == JsonValueKind.Object && a.TryGetProperty("around", out var name)
+                    && name.ValueKind == JsonValueKind.String ? name.GetString() : null;
+                Require(around != null, $"Each areas entry needs \"around\", a named thing: {a}");
+                return (around, radius: a.TryGetProperty("radius", out var r) ? r.GetInt32() : 2);
+            }).GroupBy(a => a.around).ToDictionary(g => g.Key, g => (object)AreaCells(g.Key, g.Max(a => a.radius)));
         if (request.TryGetProperty("work", out var work))
             state["work"] = Names(work).ToDictionary(n => n, n => (object)WorkPriorities(n));
         if (request.TryGetProperty("bills", out var bills))
@@ -61,8 +66,19 @@ public static partial class Actions
         Require(thing?.MapHeld != null, $"{around} is on no map");
         var map = thing.MapHeld;
         var rect = CellRect.CenteredOn(thing.PositionHeld, radius).ClipInsideMap(map);
-        return map.areaManager.AllAreas.ToDictionary(AreaKey, area => rect.Cells.Where(c => area[c])
-            .OrderBy(c => c.z).ThenBy(c => c.x).ToDictionary(c => c.ToString(), _ => true));
+        var found = new Dictionary<string, Dictionary<string, bool>>();
+        foreach (var area in map.areaManager.AllAreas)
+            AddUnique(found, AreaKey(area), rect.Cells.Where(c => area[c])
+                .OrderBy(c => c.z).ThenBy(c => c.x).ToDictionary(c => c.ToString(), _ => true));
+        return found;
+    }
+
+    // A second entry under a taken key, such as a mod's two areas of one type, gets "#2", "#3"... in list order.
+    private static void AddUnique<T>(Dictionary<string, T> found, string key, T value)
+    {
+        var unique = key;
+        for (var n = 2; found.ContainsKey(unique); n++) unique = $"{key}#{n}";
+        found[unique] = value;
     }
 
     private static readonly AccessTools.FieldRef<Pawn_WorkSettings, DefMap<WorkTypeDef, int>> Priorities =
@@ -125,11 +141,11 @@ public static partial class Actions
         var found = new Dictionary<string, string>();
         foreach (var map in Find.Maps)
             foreach (var component in map.components.Where(type.IsInstanceOfType))
-                found["map " + map.uniqueID] = Scribe.saver.DebugOutputFor(component);
+                AddUnique(found, "map " + map.uniqueID, Scribe.saver.DebugOutputFor(component));
         foreach (var component in Current.Game.components.Where(type.IsInstanceOfType))
-            found["game"] = Scribe.saver.DebugOutputFor(component);
+            AddUnique(found, "game", Scribe.saver.DebugOutputFor(component));
         foreach (var component in Find.World.components.Where(type.IsInstanceOfType))
-            found["world"] = Scribe.saver.DebugOutputFor(component);
+            AddUnique(found, "world", Scribe.saver.DebugOutputFor(component));
         Require(found.Count > 0, $"No map, game or world component of type {typeName}");
         return found;
     }

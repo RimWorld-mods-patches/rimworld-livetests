@@ -43,6 +43,13 @@ public class AcceptanceTests
         Assert.Throws<CaseFailure>(() => MultiplayerAcceptance.AssertPair([Peer(), other], FixtureKeys));
     }
 
+    [TestCase("""{"world_paused":true,"maps":[{"paused":true},{"paused":true}]}""", true)]
+    [TestCase("""{"world_paused":false,"maps":[{"paused":true}]}""", false)]
+    [TestCase("""{"world_paused":true,"maps":[{"paused":true},{"paused":false}]}""", false)]
+    [TestCase("""{"world_paused":null,"maps":null}""", false)]
+    public void StateIsComparedOnlyWhenEveryClockIsStopped(string snapshot, bool paused) =>
+        Assert.That(MultiplayerAcceptance.Paused(JsonNode.Parse(snapshot)!.AsObject()), Is.EqualTo(paused));
+
     [Test]
     public void NetworkErrorsInsideInfoAreNotHidden()
     {
@@ -100,7 +107,26 @@ public class AcceptanceTests
         host["components"]!["X"]!["game"] = "<x>\r\n  <a>1</a>\r\n  <b>2</b>\r\n</x>";
         client["components"]!["X"]!["game"] = "<x>\r\n  <a>1</a>\r\n  <b>3</b>\r\n</x>";
         Assert.That(Acceptance.Differences(host, client, "host", "client"),
-            Is.EqualTo(new[] { "components.X.game line 3: host \"<b>2</b>\", client \"<b>3</b>\"" }));
+            Is.EqualTo(new[] { "components.X.game line 3: host \"  <b>2</b>\", client \"  <b>3</b>\"" }));
+    }
+
+    [TestCase("<x>\n  <a/>\n</x>", "<x>\n<a/>\n</x>", "components.X.game line 2: host \"  <a/>\", client \"<a/>\"")]
+    [TestCase("<x>\n<a/> \n</x>", "<x>\n<a/>\n</x>", "components.X.game line 2: host \"<a/> \", client \"<a/>\"")]
+    [TestCase("<x>\n<a/>\n</x>", "<x>\n<a/>\n</x>\n", "components.X.game line 4: host missing, client \"\"")]
+    [TestCase("<x>\r\n<a/>\r\n</x>", "<x>\n<a/>\n</x>", "components.X.game: host \"<x>\\r\\n<a/>\\r\\n</x>\", client \"<x>\\n<a/>\\n</x>\"")]
+    public void SavedXmlDifferingOnlyInWhitespaceIsReported(string hostXml, string clientXml, string expected)
+    {
+        var (host, client) = (State(), State());
+        host["components"]!["X"]!["game"] = hostXml;
+        client["components"]!["X"]!["game"] = clientXml;
+        Assert.That(Acceptance.Differences(host, client, "host", "client"), Is.EqualTo(new[] { expected }));
+    }
+
+    [Test]
+    public void NullAndMissingDiffer()
+    {
+        var (host, client) = (JsonNode.Parse("""{"jobs":{"cook":null}}"""), JsonNode.Parse("""{"jobs":{}}"""));
+        Assert.That(Acceptance.Differences(host, client, "host", "client"), Is.EqualTo(new[] { "jobs.cook: host null, client missing" }));
     }
 
     [Test]
