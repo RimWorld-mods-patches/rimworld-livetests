@@ -19,6 +19,17 @@ public class DashboardTests
     }
 
     [Test]
+    public void PortVariableServesTheDashboardWhenPortIsNotGiven()
+    {
+        Assert.That(Options.Parse([]).DashboardPort(null), Is.Null);
+        Assert.That(Options.Parse([]).DashboardPort(" "), Is.Null);
+        Assert.That(Options.Parse([]).DashboardPort(" 8124 "), Is.EqualTo(8124));
+        Assert.That(Options.Parse(["--port", "8123"]).DashboardPort("8124"), Is.EqualTo(8123));
+        var e = Assert.Throws<SetupException>(() => Options.Parse([]).DashboardPort("web"));
+        Assert.That(e!.Message, Does.Contain("LIVETESTS_PORT"));
+    }
+
+    [Test]
     public void TeeCopiesWholeLinesAndPassesTextThrough()
     {
         var status = new RunStatus();
