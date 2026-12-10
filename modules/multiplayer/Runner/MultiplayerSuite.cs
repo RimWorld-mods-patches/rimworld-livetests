@@ -73,6 +73,41 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         return new JsonObject { ["join_configs"] = answer.DeepClone(), ["peers"] = Arr(pair) };
     }
 
+    /// <summary>
+    /// Brings the client back mid-game as a player joining a running colony: the client leaves and its game quits, the
+    /// host makes a fresh join point at the current tick, as Multiplayer does when a player joins, and a new client game
+    /// joins through it. The host keeps its process, so its mods' static fields keep what they hold, while the new
+    /// client's start empty. Making the join point saves and reloads the host's game, as it does for a real join. The
+    /// game is paused, and stays paused after the join. The evidence holds both peers' snapshots before and after, and
+    /// the tick of the join point the client loaded.
+    /// </summary>
+    protected async Task<JsonNode> WarmJoinAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        var before = await WaitPair(p => p.All(MultiplayerAcceptance.Paused), PauseGraceSeconds);
+        await client.EventAsync("disconnect", "disconnected", ct);
+        await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60,
+            "The host still lists the client after it disconnected");
+        await host.EventAsync("arm reload", "reload_armed", ct);
+        await host.InvokeAsync("save reload", ct);
+        await Until(async () => await host.SnapshotAsync(ct) is var s
+            && (bool?)s["reload_reconstructed"] == true && (bool?)s["connected"] == true, 90,
+            "The host made no join point");
+        await client.RestartAsync(new Dictionary<string, string>(), ct);
+        await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+        var after = await WaitPair(timeoutSeconds: 180);
+        if ((string?)after[0]["process_stamp"] != (string?)before[0]["process_stamp"])
+            throw new CaseFailure("The host's game restarted during the warm join");
+        if ((string?)after[1]["process_stamp"] == (string?)before[1]["process_stamp"])
+            throw new CaseFailure("The client's game was not restarted for the warm join");
+        return new JsonObject
+        {
+            ["join_point_tick"] = after[0]["snapshot_tick"]?.DeepClone(),
+            ["before"] = Arr(before),
+            ["after"] = Arr(after),
+        };
+    }
+
     protected async Task<JsonObject[]> WaitPair(Func<JsonObject[], bool>? condition = null, int timeoutSeconds = 60)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);

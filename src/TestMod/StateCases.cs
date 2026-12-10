@@ -20,7 +20,8 @@ public static partial class Actions
     /// "work", named pawns: their stored work priority per work type;
     /// "bills", named things: their bills in order, with load ID, recipe, suspended, paused and repeat settings;
     /// "designations", named things: the designations on them and on their cell;
-    /// "jobs", named pawns: their current job's def, load ID and targets;
+    /// "jobs", named pawns: their current job's def, load ID and targets, and the things it queues with their counts,
+    /// such as a bill job's ingredients;
     /// "components", full type names: the map, game and world components of that type, saved through
     /// Scribe. A name no loaded type has, or a type with no component, fails the action with the name;
     /// "defs", a list of {"def": def type, such as "RecipeDef", "name": def name, "fields": dotted paths}: the fields'
@@ -138,6 +139,9 @@ public static partial class Actions
         {
             def = job.def.defName, load_id = job.loadID,
             targets = new[] { job.targetA, job.targetB, job.targetC }.Select(Target).ToArray(),
+            queue_a = job.targetQueueA?.Select(Target).ToArray(),
+            queue_b = job.targetQueueB?.Select(Target).ToArray(),
+            counts = job.countQueue?.ToArray(),
         };
     }
 

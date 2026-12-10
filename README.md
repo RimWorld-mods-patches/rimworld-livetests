@@ -17,7 +17,7 @@ self-contained file per OS, with the mods under test inside.
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
 | `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings |
-| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload and rejoin through join points |
+| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
 | `pins.json` | The mods every run loads: Harmony, RIMAPI, RIMAPI Debug Actions |
@@ -157,14 +157,29 @@ await SetSetting(client, "avilmask.commonsense", "safe_wander", true); // the ho
 await SetSetting(host, "avilmask.commonsense", "clean_gizmo", true, window: true); // "draws": 1, "open": false
 ```
 
+With the multiplayer module, `WarmJoinAsync` brings the client back mid-game as a player joining a running colony. The
+client's game leaves and quits. The host makes a fresh join point at the current tick, as Multiplayer does when a player
+joins, and a new client game joins through it. The host keeps its process, so its mods' static caches keep what they
+hold while the client's start empty: this is where a mod that keeps an unsaved cache makes the two peers choose
+differently. `rejoin`, by contrast, keeps the client's game, which reloads the last join point and replays the commands
+since; it also brings back a desynced client, as Multiplayer's desync window does. Making the join point saves and
+reloads the host's game, as a real join does. The game is paused before the client leaves and stays paused after it
+joins. Each snapshot's `process_stamp` tells the two games' runs apart, and the warm join fails unless the host's stays
+the same and the client's changes. A case may warm-join several times in a run:
+
+```csharp
+await host.InvokeAsync("resume", ct);  // the host's butcher runs the bill, so its mod's cache warms
+await WarmJoinAsync();                  // the client joins with an empty cache, at the current tick
+```
+
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
-designations, current jobs (def, load ID, targets), and map, game or world components by full type name, saved
-through `Scribe`. With the multiplayer module, `WaitState` compares the groups on both peers and fails with the
-entries that differ, such as `bills.stove[0].suspended: host false, client true`. The groups are only comparable
-while the game is paused: the two reports are taken one after the other, so a running game is at a different tick on
-each peer. If the world or a map still runs on either peer 10 seconds in, `WaitState` fails naming the peer. After
-a case suspends the bill of a stove from the client:
+designations, current jobs (def, load ID, targets, and the queued targets and counts that hold a bill job's
+ingredients), and map, game or world components by full type name, saved through `Scribe`. With the multiplayer module,
+`WaitState` compares the groups on both peers and fails with the entries that differ, such as `bills.stove[0].suspended:
+host false, client true`. The groups are only comparable while the game is paused: the two reports are taken one after
+the other, so a running game is at a different tick on each peer. If the world or a map still runs on either peer 10
+seconds in, `WaitState` fails naming the peer. After a case suspends the bill of a stove from the client:
 
 ```csharp
 await host.InvokeAsync("pause", ct);
