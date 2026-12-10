@@ -162,14 +162,16 @@ client's game leaves and quits. The host makes a fresh join point at the current
 joins, and a new client game joins through it. The host keeps its process, so its mods' static caches keep what they
 hold while the client's start empty: this is where a mod that keeps an unsaved cache makes the two peers choose
 differently. `rejoin`, by contrast, keeps the client's game, which reloads the last join point and replays the commands
-since; it also brings back a desynced client, as Multiplayer's desync window does. Making the join point saves and
-reloads the host's game, as a real join does. The game is paused before the client leaves and stays paused after it
-joins. Each snapshot's `process_stamp` tells the two games' runs apart, and the warm join fails unless the host's stays
-the same and the client's changes. A case may warm-join several times in a run:
+since. Making the join point saves and reloads the host's game, as a real join does. The game is paused before the
+client leaves and stays paused after it joins. Each snapshot's `process_stamp` tells the two games' runs apart, and the
+warm join fails unless the host's stays the same and the client's changes. A case may warm-join several times in a run:
 
 ```csharp
-await host.InvokeAsync("resume", ct);  // the host's butcher runs the bill, so its mod's cache warms
-await WarmJoinAsync();                  // the client joins with an empty cache, at the current tick
+await host.InvokeAsync("resume", ct);  // the butcher starts the bill on both peers, so the mod's caches warm
+await Until(async () => (string?)(await host.RequestAsync("state", "state",
+    new JsonObject { ["jobs"] = new JsonArray("butcher") }, ct))["jobs"]?["butcher"]?["def"] == "DoBill",
+    60, "The butcher never started the bill");
+await WarmJoinAsync();                  // only the client's cache starts empty, at the current tick
 ```
 
 After a failed case, `ResyncClientAsync` brings the client back the same way, from whatever state the case left it in:

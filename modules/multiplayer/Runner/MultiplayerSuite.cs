@@ -79,7 +79,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// joins through it. The host keeps its process, so its mods' static fields keep what they hold, while the new
     /// client's start empty. Making the join point saves and reloads the host's game, as it does for a real join. The
     /// game is paused, and stays paused after the join. The evidence holds both peers' snapshots before and after, and
-    /// the tick of the join point the client loaded.
+    /// <c>join_point_timer</c>, Multiplayer's timer (not the game tick) when the join point the client loaded was made.
     /// </summary>
     protected async Task<JsonNode> WarmJoinAsync()
     {
@@ -122,7 +122,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             throw new CaseFailure("The client's game was not restarted for the warm join");
         return new JsonObject
         {
-            ["join_point_tick"] = after[0]["snapshot_tick"]?.DeepClone(),
+            ["join_point_timer"] = after[0]["snapshot_tick"]?.DeepClone(),
             ["before"] = Arr(before),
             ["after"] = Arr(after),
         };

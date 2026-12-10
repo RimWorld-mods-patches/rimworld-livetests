@@ -31,12 +31,11 @@ public static partial class Actions
         Emit("reload_requested", new { });
     }
 
-    // A desynced client may rejoin too, as Multiplayer's desync window offers: the rejoin clears the desync.
     [DebugAction(Category, "Live: rejoin", allowedGameStates = AllowedGameStates.Playing)]
     public static void Rejoin()
     {
         Require(MP.LocalServer == null, "Only the remote client may rejoin");
-        Require(MP.Client != null, "A connection is required");
+        Require(MP.Client != null && !MP.session.desynced, "A healthy connection is required");
         gameBeforeRejoin = Current.Game;
         Rejoiner.DoRejoin();
         Emit("rejoin_requested", new { });
