@@ -63,6 +63,7 @@ public static partial class Actions
             ["entry_scene"] = GenScene.InEntryScene,
             ["game_tick"] = Current.ProgramState != ProgramState.Playing ? -1 : Find.TickManager.TicksGame,
             ["current_map"] = Current.Game == null ? -1 : Find.CurrentMap?.uniqueID ?? -1,
+            ["view"] = ViewKind(),
             ["dlc"] = ActiveDlc(),
             ["selected"] = Selected(),
         };
