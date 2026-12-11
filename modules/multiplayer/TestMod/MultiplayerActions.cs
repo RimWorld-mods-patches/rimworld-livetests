@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using LudeonTK;
 using Multiplayer.API;
@@ -14,7 +15,21 @@ namespace LiveTests;
 // Multiplayer's commands. The generic actions that change the game become synced methods, so they run on both peers.
 public static partial class Actions
 {
+    /// <summary>The package ID of the mod this module drives.</summary>
+    private const string MultiplayerPackageId = "rwmt.multiplayer";
+
+    // A runner built with this module also runs one-game suites, whose games do not load Multiplayer: the module then
+    // stays out of the way, and its actions are never called. Its registration is a method of its own, so the runtime
+    // only resolves Multiplayer's types once it knows Multiplayer is loaded. No static field may have a Multiplayer type
+    // either: RimWorld reads every static field's type at startup. That includes the fields the compiler caches a lambda
+    // in, so module code loops over Multiplayer's objects rather than passing them to a lambda.
     static partial void RegisterModules()
+    {
+        if (ModsConfig.IsActive(MultiplayerPackageId)) RegisterMultiplayer();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void RegisterMultiplayer()
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameExisting));
@@ -49,7 +64,7 @@ public static partial class Actions
             && MP.AsyncWorldTime != null && Find.Maps.All(m => m.AsyncTime() != null);
         snapshot["connected"] = playing;
         snapshot["desynced"] = MP.session?.desynced ?? false;
-        snapshot["players"] = MP.session?.players.Where(p => p.status == PlayerStatus.Playing).Select(p => p.username).OrderBy(n => n).ToArray();
+        snapshot["players"] = PlayingUsernames();
         snapshot["player_id"] = MP.session?.playerId ?? -1;
         snapshot["simulating"] = TickPatch.Simulating;
         snapshot["timer"] = TickPatch.Timer;
@@ -68,6 +83,16 @@ public static partial class Actions
         snapshot["rejoin_reconstructed"] = gameBeforeRejoin != null && Current.Game != null && !ReferenceEquals(gameBeforeRejoin, Current.Game);
         snapshot["reload_reconstructed"] = gameBeforeReload != null && Current.Game != null && !ReferenceEquals(gameBeforeReload, Current.Game);
         snapshot["snapshot_tick"] = MP.session?.dataSnapshot?.CachedAtTime ?? -1;
+    }
+
+    // Sorted usernames of the session's playing players; a loop, not a lambda over PlayerInfo (see RegisterModules).
+    private static string[] PlayingUsernames()
+    {
+        if (MP.session == null) return null;
+        var names = new List<string>();
+        foreach (var player in MP.session.players)
+            if (player.status == PlayerStatus.Playing) names.Add(player.username);
+        return names.OrderBy(n => n).ToArray();
     }
 
     private static void SendSpeed(TimeSpeed speed)
