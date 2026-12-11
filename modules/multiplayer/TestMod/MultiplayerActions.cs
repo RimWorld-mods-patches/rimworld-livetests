@@ -21,6 +21,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnNamedPawn));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeColonist));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(FinishResearch));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeMap));
         RequireSynchronized = message => Require(MP.ExecutingCmds, message);
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
         SetSpeed = SendSpeed;
