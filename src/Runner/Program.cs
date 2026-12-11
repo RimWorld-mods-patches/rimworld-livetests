@@ -420,7 +420,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             status.SetPhase("games");
             Console.WriteLine($"Starting {peers.Count} RimWorld {game.Version} game{(peers.Count == 1 ? "" : "s")} (muted, about 1-3 minutes)...");
             for (var i = 0; i < peers.Count; i++)
-                peers[i].Launch(game, suiteDir, suiteDefinition.Peers[i].Username, suiteDefinition.Peers[i].StartInGame);
+                peers[i].Launch(game, suiteDir, suiteDefinition.Peers[i].Username, suiteDefinition.GameArguments(suiteDefinition.Peers[i]));
             for (var i = 0; i < peers.Count; i++)
                 await peers[i].WaitReadyAsync(playing: suiteDefinition.Peers[i].StartInGame, TimeSpan.FromMinutes(6), ct);
             foreach (var peer in peers)

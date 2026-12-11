@@ -19,6 +19,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameExisting));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnNamedPawn));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeColonist));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(FinishResearch));
         RequireSynchronized = message => Require(MP.ExecutingCmds, message);
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
@@ -35,9 +36,16 @@ public static partial class Actions
         return string.IsNullOrEmpty(path) || !System.IO.File.Exists(path) ? default : Request();
     }
 
+    // Set once per game process: a warm join keeps the host's and starts the client with a new one, as it starts the
+    // client's mods with empty static fields.
+    private static readonly string ProcessStamp = System.Guid.NewGuid().ToString("N");
+
     private static void MultiplayerSnapshot(System.Collections.Generic.Dictionary<string, object> snapshot)
     {
-        var playing = MP.Client?.State == ConnectionStateEnum.ClientPlaying;
+        snapshot["process_stamp"] = ProcessStamp;
+        // A joining game is playing a moment before its world and maps have their clocks; until then it is loading.
+        var playing = MP.Client?.State == ConnectionStateEnum.ClientPlaying && MP.game != null && Current.Game != null
+            && MP.AsyncWorldTime != null && Find.Maps.All(m => m.AsyncTime() != null);
         snapshot["connected"] = playing;
         snapshot["desynced"] = MP.session?.desynced ?? false;
         snapshot["players"] = MP.session?.players.Where(p => p.status == PlayerStatus.Playing).Select(p => p.username).OrderBy(n => n).ToArray();

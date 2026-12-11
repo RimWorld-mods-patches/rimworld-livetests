@@ -16,11 +16,14 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     /// <summary>
     /// A suite that loads Multiplayer first, then <paramref name="mods"/>. <paramref name="clientConfigs"/> gives the
-    /// client game mod settings the host does not have (see <see cref="PeerSpec.Configs"/>).
+    /// client game mod settings the host does not have (see <see cref="PeerSpec.Configs"/>). <paramref name="startingGame"/>
+    /// builds the host's colony, by default from the suite's name with no threats; the client gets it when it joins.
     /// </summary>
     public static SuiteDefinition Define(string name, string description, ModRequirement[] mods,
-        Func<Peer, Peer, CancellationToken, SuiteBase> create, IReadOnlyDictionary<string, string>? clientConfigs = null) =>
-        new(name, description, [Multiplayer, .. mods.Where(m => m.PackageId != Multiplayer.PackageId)],
+        Func<Peer, Peer, CancellationToken, SuiteBase> create, IReadOnlyDictionary<string, string>? clientConfigs = null,
+        StartingGame? startingGame = null)
+    {
+        var suite = new SuiteDefinition(name, description, [Multiplayer, .. mods.Where(m => m.PackageId != Multiplayer.PackageId)],
             [
                 new("host", "MPLiveHost", StartInGame: true),
                 new("client", "MPLiveClient", StartInGame: false) { Configs = clientConfigs ?? new Dictionary<string, string>() },
@@ -31,6 +34,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             // Multiplayer's logger writes network errors inside INFO lines.
             ErrorMarkers = ["INFO MpServerLog Error:"],
         };
+        return startingGame == null ? suite : suite with { StartingGame = startingGame };
+    }
 
     protected readonly Peer host = hostPeer, client = clientPeer;
 
@@ -71,6 +76,61 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         // A restarted client joins by itself, as Multiplayer's restart makes it, and loads the world again.
         var pair = await WaitPair(timeoutSeconds: answer["restart"] == null ? 60 : 300);
         return new JsonObject { ["join_configs"] = answer.DeepClone(), ["peers"] = Arr(pair) };
+    }
+
+    /// <summary>
+    /// Brings the client back mid-game as a player joining a running colony: the client leaves and its game quits, the
+    /// host makes a fresh join point at the current tick, as Multiplayer does when a player joins, and a new client game
+    /// joins through it. The host keeps its process, so its mods' static fields keep what they hold, while the new
+    /// client's start empty. Making the join point saves and reloads the host's game, as it does for a real join. The
+    /// game is paused, and stays paused after the join. The evidence holds both peers' snapshots before and after, and
+    /// <c>join_point_timer</c>, Multiplayer's timer (not the game tick) when the join point the client loaded was made.
+    /// </summary>
+    protected async Task<JsonNode> WarmJoinAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        var before = await WaitPair(p => p.All(MultiplayerAcceptance.Paused), PauseGraceSeconds);
+        return await WarmJoinFromAsync(before);
+    }
+
+    /// <summary>
+    /// Brings the client back into the host's game after a failed case, whatever state it was left in: desynced, apart
+    /// from the host without a desync, or still in sync. It is a warm join, so the next case starts from a fresh join
+    /// point at the current tick, with a new client game and the host's game reloaded from it. A rejoin would instead
+    /// replay every command since the last join point, which can desync again.
+    /// </summary>
+    protected async Task<JsonNode> ResyncClientAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        JsonObject? hostSnapshot = null;
+        await Until(async () => MultiplayerAcceptance.Paused(hostSnapshot = await host.SnapshotAsync(ct)), PauseGraceSeconds,
+            "The host's game did not pause");
+        return await WarmJoinFromAsync([hostSnapshot!, await client.SnapshotAsync(ct)]);
+    }
+
+    private async Task<JsonNode> WarmJoinFromAsync(JsonObject[] before)
+    {
+        await client.EventAsync("disconnect", "disconnected", ct);
+        await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60,
+            "The host still lists the client after it disconnected");
+        await host.EventAsync("arm reload", "reload_armed", ct);
+        await host.InvokeAsync("save reload", ct);
+        await Until(async () => await host.SnapshotAsync(ct) is var s
+            && (bool?)s["reload_reconstructed"] == true && (bool?)s["connected"] == true, 90,
+            "The host made no join point");
+        await client.RestartAsync(new Dictionary<string, string>(), ct);
+        await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+        var after = await WaitPair(timeoutSeconds: 180);
+        if ((string?)after[0]["process_stamp"] != (string?)before[0]["process_stamp"])
+            throw new CaseFailure("The host's game restarted during the warm join");
+        if ((string?)after[1]["process_stamp"] == (string?)before[1]["process_stamp"])
+            throw new CaseFailure("The client's game was not restarted for the warm join");
+        return new JsonObject
+        {
+            ["join_point_timer"] = after[0]["snapshot_tick"]?.DeepClone(),
+            ["before"] = Arr(before),
+            ["after"] = Arr(after),
+        };
     }
 
     protected async Task<JsonObject[]> WaitPair(Func<JsonObject[], bool>? condition = null, int timeoutSeconds = 60)
