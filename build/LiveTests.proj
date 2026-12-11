@@ -36,7 +36,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <LocalMod Include="$(LiveTestsMods.Replace(',', ';'))" />
+    <!-- A property function's result comes back escaped, so its ; would not split the list without Unescape. -->
+    <LocalMod Include="$([MSBuild]::Unescape($(LiveTestsMods.Replace(',', ';'))))" />
   </ItemGroup>
 
   <Target Name="CheckInputs">
