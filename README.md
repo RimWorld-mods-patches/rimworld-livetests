@@ -80,6 +80,17 @@ Copy `wrapper/livetests-wrapper.targets` into a folder of your repo, and add nex
 
 - `TestMod/*.cs` (optional): more actions on the test mod's `Actions` class. Register them in
   `static partial void RegisterCasePack()` and add snapshot fields through `SnapshotFields`.
+- `TestMod/TestMod.props` (optional): MSBuild settings the test mod's project imports, such as a reference to your
+  mod's assembly, so actions can implement its interfaces or call it directly. Keep the reference out of the test mod's
+  output; your mod brings the assembly to the game:
+
+  ```xml
+  <Project>
+    <ItemGroup>
+      <Reference Include="MyMod" HintPath="$(MSBuildThisFileDirectory)../../Assemblies/MyMod.dll" Private="false" />
+    </ItemGroup>
+  </Project>
+  ```
 - `known-issues.json` and `THIRD-PARTY-NOTICES.txt` (optional): log errors to report as known instead of failing the
   run, and notices for the mods your bundle embeds.
 

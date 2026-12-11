@@ -16,6 +16,13 @@
     <Compile Include="../../modules/multiplayer/TestMod/**/*.cs" Condition="$(UsesMultiplayer)" />
     <Compile Include="$(LiveTestsCasePack)/TestMod/**/*.cs" Condition="'$(LiveTestsCasePack)' != ''" />
   </ItemGroup>
+  <!--
+    The case pack's own build settings for its test mod, such as a reference to an assembly of the mod under test, so its
+    actions can implement the mod's interfaces instead of reflecting into it. Give such a reference Private="false": the
+    mod under test brings its assembly to the game.
+  -->
+  <Import Project="$(LiveTestsCasePack)/TestMod/TestMod.props"
+          Condition="'$(LiveTestsCasePack)' != '' and Exists('$(LiveTestsCasePack)/TestMod/TestMod.props')" />
   <ItemGroup>
     <PackageReference Include="Krafs.Rimworld.Ref" Version="$(RimWorldRefVersion)" ExcludeAssets="runtime" />
     <PackageReference Include="Lib.Harmony" Version="$(HarmonyVersion)" ExcludeAssets="runtime" />
