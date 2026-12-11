@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using LudeonTK;
 using Multiplayer.API;
 using Multiplayer.Client;
@@ -42,6 +43,9 @@ public static partial class Actions
         SetSpeed = SendSpeed;
         SaveLoadRefusal = () => "A Multiplayer game reloads through a join point: use \"save reload\" (the module's), not \"save load\"";
         SnapshotFields.Add(MultiplayerSnapshot);
+        new Harmony("rwmt.live-tests.commands").Patch(
+            AccessTools.Method(typeof(ClientPlayingState), nameof(ClientPlayingState.HandleCommand)),
+            prefix: new HarmonyMethod(typeof(Actions), nameof(CountCommand)));
         IgnoreHarnessConfigs();
     }
 
@@ -72,6 +76,11 @@ public static partial class Actions
         snapshot["last_valid_tick"] = MP.game?.sync.lastValidTick ?? -1;
         // Counts every command this peer has received, so a case can tell that an action sent none.
         snapshot["received_commands"] = MP.session?.receivedCmds ?? -1;
+        // The same, by command type, so a case can tell Multiplayer's own commands, such as the PlayerCount a view
+        // change sends, from those an action caused.
+        snapshot["received_command_types"] = MP.session == null ? null
+            : MP.session != countedSession ? new Dictionary<string, int>()
+            : commandTypes.OrderBy(p => p.Key).ToDictionary(p => p.Key, p => p.Value);
         // Only a joined game's tick is compared; a client still loading reports none.
         if (!playing) snapshot["game_tick"] = -1;
         snapshot["maps"] = !playing || MP.game == null || Current.Game == null ? null : Find.Maps.OrderBy(m => m.uniqueID)
@@ -94,6 +103,21 @@ public static partial class Actions
         foreach (var player in MP.session.players)
             if (player.status == PlayerStatus.Playing) names.Add(player.username);
         return names.OrderBy(n => n).ToArray();
+    }
+
+    private static MultiplayerSession countedSession;
+    private static readonly Dictionary<string, int> commandTypes = new();
+
+    // Counts each command this peer receives by type, from the first of its session on.
+    private static void CountCommand(Multiplayer.Common.Networking.Packet.ServerCommandPacket packet)
+    {
+        if (MP.session != countedSession)
+        {
+            countedSession = MP.session;
+            commandTypes.Clear();
+        }
+        var type = packet.type.ToString();
+        commandTypes[type] = commandTypes.TryGetValue(type, out var count) ? count + 1 : 1;
     }
 
     private static void SendSpeed(TimeSpeed speed)
