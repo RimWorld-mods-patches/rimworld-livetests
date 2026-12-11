@@ -177,6 +177,21 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         }
     }
 
+    /// <summary>
+    /// Saves one game and loads the save, as a player does from the menu, and fails with the entries of the state groups
+    /// <paramref name="state"/> names (a request as the test mod's "state" action takes it) that differ before the save
+    /// and after the load. Returns the "loaded" event, with both reports. The game is paused afterwards. Not for a game in a
+    /// Multiplayer session, which reloads through a join point.
+    /// </summary>
+    protected async Task<JsonObject> SaveLoadAsync(Peer peer, JsonObject? state = null, int timeoutSeconds = 300)
+    {
+        var loaded = await peer.RequestAsync("save load", "loaded",
+            new JsonObject { ["state"] = state?.DeepClone() ?? new JsonObject() }, ct, timeoutSeconds);
+        await peer.WaitReadyAsync(playing: true, TimeSpan.FromSeconds(timeoutSeconds), ct);
+        Acceptance.AssertLoadedUnchanged(loaded);
+        return loaded;
+    }
+
     /// <summary>Runs the work on every game in turn.</summary>
     protected async Task<JsonObject[]> Each(Func<Peer, Task<JsonObject>> work)
     {

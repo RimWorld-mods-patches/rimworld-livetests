@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -201,6 +201,25 @@ await WaitState(new JsonObject
 ```
 
 A component type no loaded mod defines, or one the game holds no instance of, fails the action with the type name.
+
+A case pack adds groups of its own to `state` in `Actions.StateGroups`, from `RegisterCasePack`: each gets the request's
+value under its name and returns what to report, and `WaitState` and `SaveLoadAsync` compare it like the built-in
+groups. A group name that is neither built in nor registered fails the action with the name:
+
+```csharp
+static partial void RegisterCasePack() =>
+    StateGroups["my_ledger"] = _ => Find.World.GetComponent<MyLedger>().Totals();
+```
+
+`save load` saves one game and loads the save, as a player does from the menu. `SaveLoadAsync` pauses the game, reports
+the state groups it is given just before the save and again once the game has loaded, before it runs a tick, and fails
+with the entries that differ: anything a mod forgets to save, or saves differently than it loads, shows up there. It
+returns both reports; the game is left paused. A game in a Multiplayer session refuses it: the multiplayer module
+reloads through a join point instead (`save reload`).
+
+```csharp
+await SaveLoadAsync(game, new JsonObject { ["components"] = new JsonArray("MyMod.MyMapComponent"), ["my_ledger"] = true });
+```
 
 ### A predictable starting game
 

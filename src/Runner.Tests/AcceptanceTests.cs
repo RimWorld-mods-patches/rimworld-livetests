@@ -100,6 +100,23 @@ public class AcceptanceTests
         Assert.That(Acceptance.Differences(State(), client, "host", "client"), Is.EqualTo(new[] { expected }));
     }
 
+    private static JsonObject Loaded(JsonObject after) => new() { ["before"] = State(), ["after"] = after };
+
+    [Test]
+    public void AnUnchangedLoadPasses() => Assert.DoesNotThrow(() => Acceptance.AssertLoadedUnchanged(Loaded(State())));
+
+    [Test]
+    public void ALoadThatChangesAnEntryFailsNamingIt()
+    {
+        var after = State();
+        after["work"]!["cook"]!["Cooking"] = 0;
+        after["my_ledger"] = JsonNode.Parse("""{"steel":75}""");
+        var failure = Assert.Throws<CaseFailure>(() => Acceptance.AssertLoadedUnchanged(Loaded(after)))!;
+        Assert.That(failure.Message, Is.EqualTo("The save and load changed 2 entries: "
+            + "work.cook.Cooking: before the save 1, after the load 0; "
+            + "my_ledger: before the save missing, after the load {\"steel\":75}"));
+    }
+
     [Test]
     public void SavedXmlDifferencesNameTheFirstLine()
     {

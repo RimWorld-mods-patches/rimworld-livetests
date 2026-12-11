@@ -24,6 +24,7 @@ public static partial class Actions
         RequireSynchronized = message => Require(MP.ExecutingCmds, message);
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
         SetSpeed = SendSpeed;
+        SaveLoadRefusal = () => "A Multiplayer game reloads through a join point: use \"save reload\" (the module's), not \"save load\"";
         SnapshotFields.Add(MultiplayerSnapshot);
         IgnoreHarnessConfigs();
     }
