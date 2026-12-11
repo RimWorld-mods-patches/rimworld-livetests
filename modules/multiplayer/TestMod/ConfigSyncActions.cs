@@ -43,8 +43,11 @@ public static partial class Actions
     {
         if (!remote.hasConfigs) return [];
         var local = SyncConfigs.GetSyncableConfigContents(remote.RemoteModIds.ToList());
-        return remote.remoteModConfigs.Except(local).Concat(local.Except(remote.remoteModConfigs))
-            .Select(c => $"{c.ModId}/{c.FileName}").Distinct().OrderBy(n => n).ToArray();
+        // A loop, not a lambda over ModConfig: see RegisterModules.
+        var names = new List<string>();
+        foreach (var config in remote.remoteModConfigs.Except(local).Concat(local.Except(remote.remoteModConfigs)))
+            names.Add($"{config.ModId}/{config.FileName}");
+        return names.Distinct().OrderBy(n => n).ToArray();
     }
 
     private static void ComparedToHost(RemoteData remote, bool __result)

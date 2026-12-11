@@ -26,13 +26,31 @@ public static partial class Actions
     /// Scribe. A name no loaded type has, or a type with no component, fails the action with the name;
     /// "defs", a list of {"def": def type, such as "RecipeDef", "name": def name, "fields": dotted paths}: the fields'
     /// values, keyed "RecipeDef/Make_StoneBlocksGranite", for mods that write defs from their settings.
+    /// A case pack's own groups, registered in <see cref="StateGroups"/>, are asked for by their name the same way.
+    /// A name that is neither fails the action with the name.
     /// For example {"bills": ["stove"], "jobs": ["cook"], "components": ["RimWorld.MapComponent_X"]}.
     /// </summary>
     [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-    public static void State()
+    public static void State() => Emit("state", StateOf(Request()));
+
+    private static readonly string[] BuiltInGroups = { "areas", "work", "bills", "designations", "jobs", "components", "defs" };
+
+    /// <summary>
+    /// A case pack's state groups, by the name a request gives them: each takes the request's value under that name
+    /// and returns what to report, which the pair and save-load comparisons then compare entry by entry. Register them
+    /// in RegisterCasePack, for example
+    /// <c>StateGroups["my_ledger"] = _ => Find.World.GetComponent&lt;MyLedger&gt;().Totals();</c>
+    /// </summary>
+    internal static readonly Dictionary<string, Func<JsonElement, object>> StateGroups = new();
+
+    /// <summary>The groups a state request names, with the game's tick.</summary>
+    internal static Dictionary<string, object> StateOf(JsonElement request)
     {
-        var request = Request();
         var state = new Dictionary<string, object> { ["tick"] = Find.TickManager.TicksGame };
+        if (request.ValueKind != JsonValueKind.Object) return state;
+        foreach (var group in request.EnumerateObject().Select(p => p.Name))
+            Require(BuiltInGroups.Contains(group) || StateGroups.ContainsKey(group),
+                $"No state group {group}. Groups: {string.Join(", ", BuiltInGroups.Concat(StateGroups.Keys))}");
         if (request.TryGetProperty("areas", out var areas))
             state["areas"] = areas.EnumerateArray().Select(a =>
             {
@@ -53,7 +71,10 @@ public static partial class Actions
             state["components"] = Names(components).ToDictionary(n => n, n => (object)Components(n));
         if (request.TryGetProperty("defs", out var defs))
             state["defs"] = defs.EnumerateArray().Select(DefFields).ToDictionary(d => d.Key, d => (object)d.Fields);
-        Emit("state", state);
+        foreach (var group in StateGroups)
+            if (request.TryGetProperty(group.Key, out var value))
+                state[group.Key] = group.Value(value);
+        return state;
     }
 
     private static (string Key, Dictionary<string, string> Fields) DefFields(JsonElement entry)

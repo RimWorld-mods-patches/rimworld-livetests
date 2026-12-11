@@ -70,6 +70,17 @@ internal static partial class Acceptance
     }
 
     /// <summary>
+    /// Fails with the entries a load changed: <paramref name="loaded"/> is the test mod's "loaded" event, whose "before"
+    /// and "after" hold the same state groups, taken before the save and after the load.
+    /// </summary>
+    public static void AssertLoadedUnchanged(JsonObject loaded)
+    {
+        var differences = Differences(loaded["before"], loaded["after"], "before the save", "after the load");
+        if (differences.Count > 0)
+            throw new CaseFailure($"The save and load changed {differences.Count} entries: " + string.Join("; ", differences.Take(10)));
+    }
+
+    /// <summary>
     /// ERROR/FATAL lines, plus lines with one of the suite's error markers, such as errors a mod's own logger writes
     /// inside INFO lines. An exception's first stack frame is appended after " | ", so a known issue can tell apart
     /// errors whose message is generic.
