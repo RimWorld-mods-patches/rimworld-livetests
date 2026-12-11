@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -118,12 +118,27 @@ await host.RequestAsync("spawn", "spawned", new JsonObject { ["name"] = "wall b"
 // inspect: things["wall b"].map == made["id"] on both peers
 ```
 
+`view` switches what one game looks at, as a player's click on a map's tab or on the world button does, and is never
+synchronized: `map` names a map made by `new map`, `map_id` gives any map's unique ID, neither means the home map, and
+`world: true` shows the world. A mod that reads the viewed map (`Find.CurrentMap`) inside the game tick then reads a
+different map on each peer. So do the harness's own actions that read it, such as `designate` without `at`: a case that
+switched the view switches back, or names the map, before them. The snapshot reports each game's `view` (`map` or `world`) and `current_map`. With the
+multiplayer module Multiplayer reports each view change to the server as a `PlayerCount` command, which reaches both
+peers; the snapshot's `received_command_types` counts the commands a game received by type, so a case can tell that
+command from one an action sent:
+
+```csharp
+await client.RequestAsync("view", "view_requested", new JsonObject { ["map"] = "B" }, ct);
+await WaitPair(p => (int?)p[1]["current_map"] == mapB && (string?)p[1]["view"] == "map");  // the host's view is unchanged
+await host.RequestAsync("view", "view_requested", new JsonObject { ["world"] = true }, ct);
+```
+
 `select` replaces one game's selection with named things, as a player's clicks would, and is never synchronized:
 each player has their own selection, and so does each peer. A mod that acts on the selection then acts on that
 peer's. The snapshot reports each game's `selected` things, and with the multiplayer module its `received_commands`,
 so a case can tell that an action sent no command. The action fails if the game selects anything other than the
 named things, in order. Selecting a thing on a map the peer is not looking at switches that peer to that map, as in
-vanilla:
+vanilla, and Multiplayer then sends its `PlayerCount` view report, as for `view`:
 
 ```csharp
 await Select(client, "cook");   // the host's selection is left as it was
