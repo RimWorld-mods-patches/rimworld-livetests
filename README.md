@@ -101,6 +101,23 @@ A suite drives a game through the test mod's debug actions, `Live: <name>`, with
 commands; changes a player makes (press, invoke, designate, gui) run from the interface of one peer, so a missing
 sync patch changes only that peer's game.
 
+`new map` generates a second player map, for mods that read the map a player looks at inside the game tick: with two
+maps the peers can look at different ones. It runs as a synchronized command and settles the first free tile next to
+the home tile, the free tile with the lowest ID: one where a base can stand, not impassable mountains, with no world
+object on it. With no free tile the action fails naming each neighbour and why it is taken. `generator` names the
+`MapGeneratorDef` (by default `Base_Player`) and `size` its width (by default the home map's). The map is named like a
+thing, and `spawn`, `spawn pawn` and `colonist` put a thing on it with `map`; without one they use the home map. A
+starting game with `NoThreats` clears the new map's threats as it did the first. The event reports the map's unique ID,
+tile, size and terrain hash. Once there are two maps, `inspect` reports each map's ID, name, tile and size under `maps`,
+each named thing's map ID, and the other maps' counts, areas and designations under `other_maps` by ID; the top-level
+ones stay the home map's:
+
+```csharp
+var made = await host.RequestAsync("new map", "map_created", new JsonObject { ["name"] = "B" }, ct, 180);
+await host.RequestAsync("spawn", "spawned", new JsonObject { ["name"] = "wall b", ["def"] = "Wall", ["map"] = "B" }, ct);
+// inspect: things["wall b"].map == made["id"] on both peers
+```
+
 `select` replaces one game's selection with named things, as a player's clicks would, and is never synchronized:
 each player has their own selection, and so does each peer. A mod that acts on the selection then acts on that
 peer's. The snapshot reports each game's `selected` things, and with the multiplayer module its `received_commands`,

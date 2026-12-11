@@ -123,9 +123,18 @@ internal static class StartingGameSetup
 
     private static bool StorytellerTick() => Current.Game?.GetComponent<StartingGame>() is not { noThreats: true };
 
+    /// <summary>
+    /// Clears a map generated mid-game as the first was, when the game has no threats, and names what it removed, by def
+    /// and count. It runs inside the synchronized command that makes the map, so every peer removes the same.
+    /// </summary>
+    internal static Dictionary<string, int> ClearThreatsOnNewMap(Map map) =>
+        Current.Game.GetComponent<StartingGame>() is { noThreats: true }
+            ? ClearThreats(map).GroupBy(d => d).OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.Count())
+            : new Dictionary<string, int>();
+
     // Hostile and dormant pawns (raiders, mechanoids, insects, manhunters), hives, and buildings of a hostile faction,
     // such as a mechanoid cluster's.
-    private static IEnumerable<string> ClearThreats(Map map)
+    private static List<string> ClearThreats(Map map)
     {
         var player = Faction.OfPlayer;
         var threats = map.listerThings.AllThings
@@ -133,11 +142,11 @@ internal static class StartingGameSetup
                 || t is Pawn pawn && (pawn.HostileTo(player) || pawn.GetComp<CompCanBeDormant>() is { Awake: false })))
             .ToList();
         foreach (var thing in threats.Where(t => !t.Destroyed)) thing.Destroy();
-        return threats.Select(t => t.def.defName);
+        return threats.Select(t => t.def.defName).ToList();
     }
 
     // The same terrain gives the same hash with the same mod list and game version.
-    private static int TerrainHash(Map map)
+    internal static int TerrainHash(Map map)
     {
         var hash = 0;
         foreach (var cell in map.AllCells)
