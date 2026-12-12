@@ -178,6 +178,29 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         }
     }
 
+    /// <summary>
+    /// Names the mod a stack points at, as a failure detail: "likely culprit: &lt;mod&gt; (&lt;package ID&gt;), at
+    /// &lt;frame&gt;", the mod whose assembly holds the first of the frames outside the game, the runtime, Harmony and the
+    /// harness, as the game resolves it; or why no mod could be attributed. <paramref name="source"/> says what the frames
+    /// come from.
+    /// </summary>
+    protected async Task<string> AttributeAsync(Peer peer, IReadOnlyList<string> frames, string source)
+    {
+        if (frames.Count == 0) return $"no mod could be attributed: {source} has no stack";
+        try
+        {
+            var found = await peer.RequestAsync("attribute", "attributed",
+                new JsonObject { ["frames"] = new JsonArray(frames.Select(f => (JsonNode)f).ToArray()) }, ct);
+            return found["mod"] == null
+                ? $"no mod could be attributed: every frame of {source} is the game's, Harmony's or the harness's"
+                : $"likely culprit: {found["mod"]} ({found["package_id"]}), at {found["frame"]}, from {source}";
+        }
+        catch (TimeoutException)
+        {
+            return $"no mod could be attributed: the {peer.Role} game did not answer";
+        }
+    }
+
     /// <summary>Runs the work on every game in turn.</summary>
     protected async Task<JsonObject[]> Each(Func<Peer, Task<JsonObject>> work)
     {

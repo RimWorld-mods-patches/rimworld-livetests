@@ -80,22 +80,29 @@ internal static partial class Desyncs
     /// a patch: the method that drew the number. Null when the traces do not hold that trace, or hold no stack, as in
     /// Multiplayer's fast tracing mode.
     /// </summary>
-    public static string? Frame(string? traces, int index)
+    public static string? Frame(string? traces, int index) => Frames(traces, index).FirstOrDefault();
+
+    /// <summary>
+    /// The frames of the trace with that index, top first, without Multiplayer's tracing, the random number generator
+    /// and patches: what a mod attribution reads. Empty when the traces do not hold that trace or hold no stack.
+    /// </summary>
+    public static List<string> Frames(string? traces, int index)
     {
-        if (traces == null) return null;
+        var frames = new List<string>();
+        if (traces == null) return frames;
         var lines = traces.Replace("\r\n", "\n").Split('\n');
         // Each trace is "<index> Tick:… Hash:… '…'", then its frames, one per line, up to a blank line.
         var start = Array.FindIndex(lines, l => l.StartsWith(index + " Tick:"));
-        if (start < 0) return null;
+        if (start < 0) return frames;
         foreach (var line in lines.Skip(start + 1).TakeWhile(l => l.Trim().Length > 0))
         {
             var frame = line.Trim();
             // A frame is "<declaring type>.<return type> <method>(<parameters>)"; a dynamic method, such as a Harmony
             // replacement, has no type. Fast tracing puts one line of text in place of the frames.
             if (!frame.EndsWith(')') || frame.StartsWith('.') || frame.Contains("DMD<") || TracingFrames.Any(frame.StartsWith)) continue;
-            return frame;
+            frames.Add(frame);
         }
-        return null;
+        return frames;
     }
 
     /// <summary>

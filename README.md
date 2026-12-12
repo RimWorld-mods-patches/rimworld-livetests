@@ -189,6 +189,11 @@ await SetSetting(client, "avilmask.commonsense", "safe_wander", true); // the ho
 await SetSetting(host, "avilmask.commonsense", "clean_gizmo", true, window: true); // "draws": 1, "open": false
 ```
 
+The multiplayer module hosts so that the suite owns the clock: the game pauses when a player joins and on a desync, as
+Multiplayer does, but letters never pause it, so a threat letter, such as a map's ancient danger trigger, cannot stop a
+case's time. A suite that wants a pause sends one. When a map's time stops anyway, the snapshot's `last_map_pause` says
+what paused it last, with the stack.
+
 With the multiplayer module, `WarmJoinAsync` brings the client back mid-game as a player joining a running colony. The
 client's game leaves and quits. The host makes a fresh join point at the current tick, as Multiplayer does when a player
 joins, and a new client game joins through it. The host keeps its process, so its mods' static caches keep what they
