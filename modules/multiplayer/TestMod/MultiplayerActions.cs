@@ -33,6 +33,7 @@ public static partial class Actions
             prefix: new HarmonyMethod(typeof(Actions), nameof(CountCommand)));
         IgnoreHarnessConfigs();
         RegisterDesyncs();
+        RegisterTimeSpeeds();
     }
 
     // The request of an action the runner may also invoke without one: a request file left by another action is not
@@ -54,6 +55,15 @@ public static partial class Actions
         var playing = MP.Client?.State == ConnectionStateEnum.ClientPlaying && MP.game != null && Current.Game != null
             && MP.AsyncWorldTime != null && Find.Maps.All(m => m.AsyncTime() != null);
         snapshot["connected"] = playing;
+        // Only the host runs a server; a client that joins before it accepts connections is turned away.
+        snapshot["accepting"] = MP.LocalServer?.AcceptingConnections;
+        // Whether the host sends its mod settings to joining clients, as it was hosted.
+        snapshot["sync_configs"] = MP.LocalServer?.settings.syncConfigs;
+        // A long event queued while ticking freezes the session until it ends: which one runs, by its text key.
+        var longEvent = Traverse.Create(typeof(LongEventHandler)).Field("currentEvent").GetValue();
+        snapshot["last_map_pause"] = lastMapPause;
+        snapshot["last_map_time_comp"] = lastMapTimeComp;
+        snapshot["long_event"] = longEvent == null ? null : Traverse.Create(longEvent).Field<string>("eventTextKey").Value ?? "";
         snapshot["desynced"] = MP.session?.desynced ?? false;
         // Only the client finds a desync; the host's game goes on reporting none.
         snapshot["desync"] = DesyncSnapshot();
@@ -74,7 +84,10 @@ public static partial class Actions
         snapshot["maps"] = !playing || MP.game == null || Current.Game == null ? null : Find.Maps.OrderBy(m => m.uniqueID)
             .Select(m => new { id = m.uniqueID, ticks = m.AsyncTime().mapTicks,
                 speed = m.AsyncTime().DesiredTimeSpeed.ToString(), paused = m.AsyncTime().Paused,
-                viewers = m.AsyncTime().CurrentPlayerCount }).ToArray();
+                viewers = m.AsyncTime().CurrentPlayerCount,
+                // Persistent sessions (synced dialogs such as a ritual or a trade) that hold this map's time.
+                pausing_sessions = m.MpComp().sessionManager.AllSessions.Concat(MP.WorldComp.sessionManager.AllSessions)
+                    .Where(session => session.IsCurrentlyPausing(m)).Select(session => session.GetType().Name).ToArray() }).ToArray();
         // Forced pauses (a dialog, a joining player) count: the clock is stopped either way.
         snapshot["world_paused"] = !playing || MP.game == null ? (bool?)null
             : MP.AsyncWorldTime.ActualRateMultiplier(MP.AsyncWorldTime.DesiredTimeSpeed) == 0f;
@@ -114,7 +127,8 @@ public static partial class Actions
     /// <summary>
     /// Hosts the colony on port 30512. With {"sync_configs": true} the server sends the host's mod settings to a
     /// joining client, which then has to match them; by default it sends none. With {"desync_traces": true} the games
-    /// record desync traces, with their stacks; the client's join must ask for them too.
+    /// record desync traces, with their stacks; the client's join must ask for them too. The game pauses when a player
+    /// joins and on a desync; letters never pause it, so a suite that wants a pause sends one.
     /// </summary>
     [DebugAction(Category, "Live: host", allowedGameStates = AllowedGameStates.Playing)]
     public static void Host()
@@ -128,7 +142,9 @@ public static partial class Actions
             gameName = "Multiplayer API live tests", direct = true,
             directAddress = "127.0.0.1:30512", lan = false, steam = false,
             syncConfigs = request.ValueKind == System.Text.Json.JsonValueKind.Object && Flag(request, "sync_configs"), debugMode = true, devModeScope = DevModeScope.Everyone,
-            desyncTraces = traces, pauseOnJoin = true, pauseOnDesync = true,
+            // The suites set the speed themselves: a threat letter, such as a map's ancient danger trigger, must not pause
+            // a case's clock behind its back.
+            desyncTraces = traces, pauseOnJoin = true, pauseOnDesync = true, pauseOnLetter = PauseOnLetter.Never,
             autosaveInterval = 0, autoJoinPoint = AutoJoinPointFlags.Autosave, asyncTime = true
         };
         if (traces) TraceDesyncs();

@@ -69,6 +69,25 @@ internal sealed partial class Peer : IDisposable
             File.WriteAllText(Path.Combine(config, file), contents);
     }
 
+    /// <summary>
+    /// Where the run loads each mod from, by lower-case package ID: the folder name under Mods and the mod's source
+    /// folder. Set when the mods are staged, and needed to name a mod's settings file.
+    /// </summary>
+    public IReadOnlyDictionary<string, (string Loaded, string Source)> ModFolders { get; set; } =
+        new Dictionary<string, (string Loaded, string Source)>();
+
+    /// <summary>
+    /// Writes mod settings files into this game's Config folder, keyed as <see cref="PeerSpec.Configs"/> keys them; a
+    /// game that is running reads them when it next starts. Returns the files written.
+    /// </summary>
+    public IReadOnlyList<string> WriteModConfigs(IReadOnlyDictionary<string, string> settings)
+    {
+        var files = ModConfigs.Files(settings, ModFolders);
+        foreach (var (file, contents) in files)
+            File.WriteAllText(Path.Combine(Profile, "Config", file), contents);
+        return files.Keys.ToList();
+    }
+
     private static IEnumerable<XElement> Fields(params (string Name, object Value)[] fields) =>
         fields.Select(f => new XElement(f.Name, f.Value));
 

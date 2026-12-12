@@ -175,4 +175,41 @@ public class AcceptanceTests
         report.LogErrors.Add(new LogError("client", "ERROR other", null));
         Assert.That(report.Status, Is.EqualTo("FAIL"));
     }
+
+    [Test]
+    public void ErrorStacksReadExceptionUnityAndTimestampedFrames()
+    {
+        string[] lines =
+        [
+            "01:00:00  INFO fine",
+            // An exception inside the message, as Multiplayer's server logs it: [Ref …], then bare frames.
+            "01:00:01  INFO MpServerLog Error: Exception ticking the server: System.NullReferenceException",
+            "[Ref 2AF6A5FC]",
+            "   at Multiplayer.Common.Networking.Packet.PacketWriter.BindRemaining(Byte[]& obj, Int32 maxLength) in MultiplayerCommon.dll:token 0x60003b2+0x0",
+            "   (wrapper dynamic-method) Verse.Thing.Verse.Thing.Tick_Patch1(Verse.Thing)",
+            // A plain Log.Error on the 1.7 .NET build, from a result's host.log: each frame carries the timestamp.
+            "22:46:04 ERROR Anri started 10 jobs in one tick. newJob=DoBill (Job_1350)",
+            "22:46:04    at Verse.Log.Error(String text) [0x20]",
+            "22:46:04    at Verse.AI.Pawn_JobTracker.TryFindAndStartJob() [0x95]",
+            "22:46:05  INFO next",
+            // Unity's own stack, as Mono builds write it.
+            "01:00:03 ERROR Something broke",
+            "UnityEngine.StackTraceUtility:ExtractStackTrace ()",
+            "Verse.Log:Error (string)",
+            "MyMod.Comp:CompTick ()",
+            "",
+            "01:00:04 ERROR No stack",
+            "01:00:05  INFO after",
+        ];
+        var errors = Acceptance.ErrorStacks(lines, ["INFO MpServerLog Error:"]);
+        Assert.That(errors.Select(e => e.Line), Is.EqualTo(new[] { lines[1], lines[5], lines[9], lines[14] }));
+        Assert.That(errors[0].Frames, Is.EqualTo(new[]
+        {
+            "at Multiplayer.Common.Networking.Packet.PacketWriter.BindRemaining(Byte[]& obj, Int32 maxLength) in MultiplayerCommon.dll:token 0x60003b2+0x0",
+            "(wrapper dynamic-method) Verse.Thing.Verse.Thing.Tick_Patch1(Verse.Thing)",
+        }));
+        Assert.That(errors[1].Frames, Is.EqualTo(new[] { "at Verse.Log.Error(String text) [0x20]", "at Verse.AI.Pawn_JobTracker.TryFindAndStartJob() [0x95]" }));
+        Assert.That(errors[2].Frames, Is.EqualTo(new[] { "UnityEngine.StackTraceUtility:ExtractStackTrace ()", "Verse.Log:Error (string)", "MyMod.Comp:CompTick ()" }));
+        Assert.That(errors[3].Frames, Is.Empty);
+    }
 }
