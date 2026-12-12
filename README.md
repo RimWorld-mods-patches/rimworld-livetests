@@ -212,6 +212,29 @@ then starts from a fresh join point, with a new client game and the host's game 
 failed case left in unsaved state. Prefer it to `rejoin`, whose replay of every command since the last join point can
 desync again.
 
+With the multiplayer module a desync fails the case at once, at the first desync, rather than later on a compare it
+causes: `WaitPair`, and everything that waits through it, fails as soon as a game reports one. Only the client finds a
+desync. It compares the host's random states with its own, every 30 timer ticks and while paused too, and the server
+then pauses the game and sends it the host's traces. The snapshot's `desync` reports what the client found: Multiplayer's
+message, the `timer` where the games parted, `last_valid_tick` and `diff_at`, the first trace whose hash differs. A suite
+that overrides `DesyncTraces` to true records traces in both games, with their stacks (Multiplayer's slow tracing mode,
+set on every join, since it is each game's own setting). A desync then fails at the first trace where the games part:
+one game drew a number the other did not, or from another random state. That is not always Multiplayer's `diff_at`: in
+slow tracing its hash includes the stack, which differs where the JIT inlined differently, so `diff_at` can point too
+early. The detail names, in each game's trace there, the first frame outside Multiplayer's tracing and the random number
+generator, and the case's evidence holds both games' traces, as
+`desync traces` reports them. The traces slow the games down, so they are off by default. `RunPairUntil` runs the game
+until a condition holds on both peers' snapshots and pauses, for long cases that only need to stop at the first desync.
+`desync on host`, for testing the harness only, draws one random number on the host alone inside a command:
+
+```csharp
+protected override bool DesyncTraces => true;
+
+await RunPairUntil(p => p.All(v => (int?)v["game_tick"] >= start + 2500));
+// FAIL: Desync at timer 4230 (last valid tick 4200), found by the client: Wrong random state for the world; first
+// diverging frame (trace 12) on the client: RimWorld.Storyteller.Void StorytellerTick(), on the host: MyMod.Comp.Void Tick()
+```
+
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
 designations, current jobs (def, load ID, targets, and the queued targets and counts that hold a bill job's
