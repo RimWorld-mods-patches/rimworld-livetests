@@ -31,13 +31,15 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             (peers, ct) => create(peers[0], peers[1], ct))
         {
             Preflight = () => Peer.RequireFreeUdpPort(Port),
-            // Multiplayer's logger writes network errors inside INFO lines.
-            ErrorMarkers = ["INFO MpServerLog Error:"],
+            ErrorMarkers = MultiplayerErrorMarkers,
         };
         return startingGame == null ? suite : suite with { StartingGame = startingGame };
     }
 
     protected readonly Peer host = hostPeer, client = clientPeer;
+
+    /// <summary>Multiplayer's logger writes network errors inside INFO lines.</summary>
+    private static readonly string[] MultiplayerErrorMarkers = ["INFO MpServerLog Error:"];
 
     /// <summary>Snapshot fields both peers must agree on in every pair check.</summary>
     protected virtual string[] FixtureKeys => [];
@@ -72,8 +74,10 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     {
         await host.RequestAsync("host", "host_requested",
             new JsonObject { ["sync_configs"] = configs != ConfigSync.Off, ["desync_traces"] = DesyncTraces }, ct);
-        // Hosting is asynchronous: wait for the actual playing state before joining.
-        await Until(async () => (bool?)(await host.SnapshotAsync(ct))["connected"] == true, 60, "Host did not start");
+        // Hosting is asynchronous: wait until the host plays and its server accepts connections before joining. The host
+        // plays a moment before its server takes joins, longer with many mods, and Multiplayer turns an early join away.
+        await Until(async () => await host.SnapshotAsync(ct) is var s && (bool?)s["connected"] == true && (bool?)s["accepting"] == true,
+            60, "Host did not start");
         if (configs == ConfigSync.Off)
         {
             await client.RequestAsync("join", "join_requested", JoinRequest(), ct);
@@ -105,6 +109,28 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     }
 
     /// <summary>
+    /// A warm join (see <see cref="WarmJoinAsync()"/>) whose new client game starts with its own mod settings, as a
+    /// player who changed them since the last session: the settings the client's game wrote, such as with
+    /// <c>setting</c>, and <paramref name="clientConfigs"/>, keyed as <see cref="PeerSpec.Configs"/> keys them, which are
+    /// written into the client's Config folder before it starts. The host must sync its settings, as after
+    /// <see cref="Connect(ConfigSync)"/> with Accept or Decline, and the client answers the mismatch window with
+    /// <paramref name="answer"/>: Accept takes the host's settings and restarts the client, which joins again. The
+    /// evidence holds the join_configs event, with the mods whose settings differed, and the files written.
+    /// </summary>
+    protected async Task<JsonNode> WarmJoinAsync(ConfigSync answer, IReadOnlyDictionary<string, string>? clientConfigs = null)
+    {
+        if (answer == ConfigSync.Off)
+            throw new ArgumentException("A warm join with the client's own settings answers the mismatch window: Accept or Decline", nameof(answer));
+        await host.InvokeAsync("pause", ct);
+        var before = await WaitPair(p => p.All(MultiplayerAcceptance.Paused), PauseGraceSeconds);
+        // Without synced settings the client is never asked, and the join would wait for an answer that never comes.
+        if ((bool?)before[0]["sync_configs"] != true)
+            throw new CaseFailure("The host does not sync its settings, so the client's own are never compared: connect with "
+                + "ConfigSync.Accept or ConfigSync.Decline first");
+        return await WarmJoinFromAsync(before, clientConfigs ?? new Dictionary<string, string>(), answer);
+    }
+
+    /// <summary>
     /// Brings the client back into the host's game after a failed case, whatever state it was left in: desynced, apart
     /// from the host without a desync, or still in sync. It is a warm join, so the next case starts from a fresh join
     /// point at the current tick, with a new client game and the host's game reloaded from it. A rejoin would instead
@@ -119,7 +145,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         return await WarmJoinFromAsync([hostSnapshot!, await client.SnapshotAsync(ct)]);
     }
 
-    private async Task<JsonNode> WarmJoinFromAsync(JsonObject[] before)
+    private async Task<JsonNode> WarmJoinFromAsync(JsonObject[] before, IReadOnlyDictionary<string, string>? clientConfigs = null,
+        ConfigSync answer = ConfigSync.Off)
     {
         await client.EventAsync("disconnect", "disconnected", ct);
         await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60,
@@ -127,21 +154,38 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         await host.EventAsync("arm reload", "reload_armed", ct);
         await host.InvokeAsync("save reload", ct);
         await Until(async () => await host.SnapshotAsync(ct) is var s
-            && (bool?)s["reload_reconstructed"] == true && (bool?)s["connected"] == true, 90,
+            && (bool?)s["reload_reconstructed"] == true && (bool?)s["connected"] == true && (bool?)s["accepting"] == true, 90,
             "The host made no join point");
+        var written = clientConfigs == null ? null : client.WriteModConfigs(clientConfigs);
         await client.RestartAsync(new Dictionary<string, string>(), ct);
-        await client.RequestAsync("join", "join_requested", JoinRequest(), ct);
-        var after = await WaitPair(timeoutSeconds: 180);
+        JsonObject? configs = null;
+        if (answer == ConfigSync.Off)
+            await client.RequestAsync("join", "join_requested", JoinRequest(), ct);
+        else
+        {
+            var request = JoinRequest();
+            request["configs"] = answer == ConfigSync.Accept ? "accept" : "decline";
+            configs = await client.RequestAsync("join", "join_configs", request, ct, timeoutSeconds: 120);
+            if (configs["restart"] is JsonObject restart)
+                await client.RestartAsync(restart.ToDictionary(v => v.Key, v => (string)v.Value!), ct);
+        }
+        var after = await WaitPair(timeoutSeconds: configs?["restart"] == null ? 180 : 300);
         if ((string?)after[0]["process_stamp"] != (string?)before[0]["process_stamp"])
             throw new CaseFailure("The host's game restarted during the warm join");
         if ((string?)after[1]["process_stamp"] == (string?)before[1]["process_stamp"])
             throw new CaseFailure("The client's game was not restarted for the warm join");
-        return new JsonObject
+        var evidence = new JsonObject
         {
             ["join_point_timer"] = after[0]["snapshot_tick"]?.DeepClone(),
             ["before"] = Arr(before),
             ["after"] = Arr(after),
         };
+        if (clientConfigs != null)
+        {
+            evidence["config_files"] = new JsonArray(written!.Select(f => (JsonNode)f).ToArray());
+            evidence["join_configs"] = configs?.DeepClone();
+        }
+        return evidence;
     }
 
     /// <summary>
@@ -226,6 +270,63 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             ["traces"] = traces?.DeepClone(),
             ["peers"] = Arr(pair),
         });
+    }
+
+    /// <summary>
+    /// Runs a case's work for a suite of many mods, so its failure names the mod to look at next. When the work fails,
+    /// or either game logs an error the run does not know as an issue, the case fails with "likely culprit: &lt;mod&gt;",
+    /// the mod whose assembly holds the first frame outside the game, Harmony and the harness: of the desync's
+    /// diverging trace when the failure is a desync with traces (<see cref="DesyncTraces"/>), else of the first new
+    /// logged error's stack. Without a stack to read it says that no mod could be attributed, and why.
+    /// </summary>
+    protected async Task<JsonNode> AttributedAsync(Func<Task<JsonNode>> work)
+    {
+        var tails = new[] { new LogTail(host.LogPath), new LogTail(client.LogPath) };
+        Exception? failure = null;
+        JsonNode? result = null;
+        try
+        {
+            result = await work();
+        }
+        catch (Exception e) when (e is CaseFailure or TimeoutException)
+        {
+            failure = e;
+        }
+        var known = KnownIssue.LoadEmbedded();
+        var errors = new List<(Peer Peer, string Line, List<string> Frames)>();
+        for (var i = 0; i < 2; i++)
+            foreach (var (line, frames) in Acceptance.ErrorStacks(tails[i].ReadNewLines(), MultiplayerErrorMarkers))
+                // As the report matches them: on the line alone, or with its first frame.
+                if (KnownIssue.Match(known, line) == null && (frames.Count == 0 || KnownIssue.Match(known, line + " | " + frames[0]) == null))
+                    errors.Add((i == 0 ? host : client, line, frames));
+        if (failure == null && errors.Count == 0) return result!;
+
+        var evidence = (failure as CaseFailure)?.Evidence?.DeepClone() ?? new JsonObject();
+        string attribution;
+        if (evidence["desync"] is JsonObject desync)
+        {
+            if (evidence["traces"] is JsonObject traces)
+            {
+                var own = (string?)traces["local_traces"];
+                var hostTraces = (string?)traces["host_traces"];
+                var index = Desyncs.DivergingTrace((int?)desync["diff_at"] ?? -1, own, hostTraces).Index;
+                List<string> frames = index is { } at ? [.. Desyncs.Frames(hostTraces, at), .. Desyncs.Frames(own, at)] : [];
+                attribution = await AttributeAsync(host, frames, "the desync's diverging trace");
+            }
+            else
+                attribution = "no mod could be attributed: Multiplayer recorded no desync traces (DesyncTraces is off)";
+        }
+        else if (errors.Count > 0)
+            attribution = await AttributeAsync(errors[0].Peer, errors[0].Frames, $"the {errors[0].Peer.Role}'s error");
+        else
+            attribution = "no mod could be attributed: no desync trace or logged error to read";
+        if (evidence is JsonObject withErrors && errors.Count > 0)
+            withErrors["logged_errors"] = new JsonArray(errors.Select(e => (JsonNode)new JsonObject
+            {
+                ["peer"] = e.Peer.Role, ["line"] = e.Line, ["frames"] = new JsonArray(e.Frames.Select(f => (JsonNode)f).ToArray()),
+            }).ToArray());
+        var message = failure?.Message ?? $"The {errors[0].Peer.Role} logged an error: {errors[0].Line}";
+        throw new CaseFailure(message + "; " + attribution, evidence);
     }
 
     /// <summary>

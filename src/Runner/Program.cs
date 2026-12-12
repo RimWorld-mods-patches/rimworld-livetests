@@ -381,8 +381,11 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                 .. mods.Select(m => m.PackageId), rimApi.PackageId, debugActions.PackageId, testMod.PackageId
             ];
             for (var i = 0; i < peers.Count; i++)
+            {
+                peers[i].ModFolders = folders;
                 peers[i].WriteProfile(game, active, rimApiFolder, windowX: 30 + i * 1050,
                     ModConfigs.Files(PeerConfigs(suiteDefinition.Peers[i]), folders));
+            }
 
             string Describe(IEnumerable<ModFolder> list) =>
                 list.Any() ? string.Join(", ", list.Select(m => $"{m.Name} {m.Version}".Trim())) : "none";
