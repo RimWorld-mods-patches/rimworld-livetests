@@ -140,6 +140,7 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         {
             result.Status = "FAIL";
             result.Detail = e.Message;
+            if (e is CaseFailure { Evidence: { } evidence }) result.Evidence = evidence.DeepClone();
             throw new CaseFailure($"{id} failed: {e.Message}");
         }
         finally

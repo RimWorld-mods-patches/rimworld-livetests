@@ -90,7 +90,11 @@ internal static partial class Acceptance
     private static partial Regex ErrorLine();
 }
 
-internal sealed class CaseFailure(string message) : Exception(message);
+/// <summary>A case's failure. <paramref name="evidence"/>, such as a desync's traces, goes in the report with it.</summary>
+internal sealed class CaseFailure(string message, JsonNode? evidence = null) : Exception(message)
+{
+    public JsonNode? Evidence { get; } = evidence;
+}
 
 /// <summary>A case this machine cannot run, such as one that needs a game window shown. Stops the batch without failing it.</summary>
 internal sealed class CaseBlocked(string message) : Exception(message);

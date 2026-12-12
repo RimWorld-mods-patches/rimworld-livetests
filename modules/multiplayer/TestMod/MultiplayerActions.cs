@@ -32,6 +32,7 @@ public static partial class Actions
             AccessTools.Method(typeof(ClientPlayingState), nameof(ClientPlayingState.HandleCommand)),
             prefix: new HarmonyMethod(typeof(Actions), nameof(CountCommand)));
         IgnoreHarnessConfigs();
+        RegisterDesyncs();
     }
 
     // The request of an action the runner may also invoke without one: a request file left by another action is not
@@ -54,6 +55,8 @@ public static partial class Actions
             && MP.AsyncWorldTime != null && Find.Maps.All(m => m.AsyncTime() != null);
         snapshot["connected"] = playing;
         snapshot["desynced"] = MP.session?.desynced ?? false;
+        // Only the client finds a desync; the host's game goes on reporting none.
+        snapshot["desync"] = DesyncSnapshot();
         snapshot["players"] = MP.session?.players.Where(p => p.status == PlayerStatus.Playing).Select(p => p.username).OrderBy(n => n).ToArray();
         snapshot["player_id"] = MP.session?.playerId ?? -1;
         snapshot["simulating"] = TickPatch.Simulating;
@@ -110,40 +113,47 @@ public static partial class Actions
 
     /// <summary>
     /// Hosts the colony on port 30512. With {"sync_configs": true} the server sends the host's mod settings to a
-    /// joining client, which then has to match them; by default it sends none.
+    /// joining client, which then has to match them; by default it sends none. With {"desync_traces": true} the games
+    /// record desync traces, with their stacks; the client's join must ask for them too.
     /// </summary>
     [DebugAction(Category, "Live: host", allowedGameStates = AllowedGameStates.Playing)]
     public static void Host()
     {
         var request = OptionalRequest();
         Require(MP.Client == null, "Already connected; refusing a second host request");
+        var traces = request.ValueKind == System.Text.Json.JsonValueKind.Object && Flag(request, "desync_traces");
         Require(Find.Maps.Count == 1, "Host requires a loaded one-map test colony");
         var settings = new ServerSettings
         {
             gameName = "Multiplayer API live tests", direct = true,
             directAddress = "127.0.0.1:30512", lan = false, steam = false,
             syncConfigs = request.ValueKind == System.Text.Json.JsonValueKind.Object && Flag(request, "sync_configs"), debugMode = true, devModeScope = DevModeScope.Everyone,
-            desyncTraces = false, pauseOnJoin = true, pauseOnDesync = true,
+            desyncTraces = traces, pauseOnJoin = true, pauseOnDesync = true,
             autosaveInterval = 0, autoJoinPoint = AutoJoinPointFlags.Autosave, asyncTime = true
         };
+        if (traces) TraceDesyncs();
         Require(HostWindow.HostProgrammatically(settings), "Host startup was rejected");
-        Emit("host_requested", new { port = 30512, sync_configs = settings.syncConfigs });
+        Emit("host_requested", new { port = 30512, sync_configs = settings.syncConfigs, desync_traces = traces });
     }
 
     /// <summary>
     /// Joins the host on port 30512. {"configs": "accept"} or {"configs": "decline"} answers the window shown when the
     /// host syncs configs and this game's mod settings differ, and a join_configs event reports the comparison: decline
     /// connects anyway with this game's settings; accept saves the host's settings and reports, in "restart", what
-    /// Multiplayer hands the game it restarts, for the runner to restart this one.
+    /// Multiplayer hands the game it restarts, for the runner to restart this one. {"desync_traces": true} records
+    /// desync traces with their stacks, as the host's does; a restarted game must ask again.
     /// </summary>
     [DebugAction(Category, "Live: join", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Join()
     {
         Require(MP.Client == null, "Already connected; refusing a second join request");
         var request = OptionalRequest();
-        AnswerConfigs(request.ValueKind == System.Text.Json.JsonValueKind.Object ? Str(request, "configs") : null);
+        var isObject = request.ValueKind == System.Text.Json.JsonValueKind.Object;
+        AnswerConfigs(isObject ? Str(request, "configs") : null);
+        var traces = isObject && Flag(request, "desync_traces");
+        if (traces) TraceDesyncs();
         ClientUtil.DoubleLongEvent(() =>
             ClientUtil.TryConnectWithWindow(ConnectorRegistry.LiteNet("127.0.0.1", 30512), false), "MpConnecting");
-        Emit("join_requested", new { port = 30512 });
+        Emit("join_requested", new { port = 30512, desync_traces = traces });
     }
 }
