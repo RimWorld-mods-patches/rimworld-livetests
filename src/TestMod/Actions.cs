@@ -85,6 +85,17 @@ public static partial class Actions
         Emit("speed_requested", new { speed = nameof(TimeSpeed.Normal) });
     }
 
+    /// <summary>Runs the game at {"speed": "Fast" | "Superfast" | "Ultrafast"}, or "Normal".</summary>
+    [DebugAction(Category, "Live: resume at", allowedGameStates = AllowedGameStates.Playing)]
+    public static void ResumeAt()
+    {
+        var name = Str(Request(), "speed");
+        Require(System.Enum.TryParse(name, out TimeSpeed speed) && speed != TimeSpeed.Paused,
+            $"\"speed\" is Normal, Fast, Superfast or Ultrafast, not {name}");
+        SetSpeed(speed);
+        Emit("speed_requested", new { speed = speed.ToString() });
+    }
+
     [DebugAction(Category, "Live: pause", allowedGameStates = AllowedGameStates.Playing)]
     public static void Pause()
     {
