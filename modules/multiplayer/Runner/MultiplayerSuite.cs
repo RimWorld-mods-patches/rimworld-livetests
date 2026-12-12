@@ -199,10 +199,14 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// timer where the games parted, with both games' traces when the suite records them (<see cref="DesyncTraces"/>),
     /// rather than later on a compare it causes. The pair check compares <see cref="FixtureKeys"/> while the game
     /// runs, with the client a few ticks behind, so they must be ones that hold while it runs, or none, as here.
+    /// <paramref name="speed"/> runs it faster: Fast, Superfast or Ultrafast.
     /// </summary>
-    protected async Task<JsonObject[]> RunPairUntil(Func<JsonObject[], bool> condition, int timeoutSeconds = 120)
+    protected async Task<JsonObject[]> RunPairUntil(Func<JsonObject[], bool> condition, int timeoutSeconds = 120, string? speed = null)
     {
-        await host.InvokeAsync("resume", ct);
+        if (speed == null)
+            await host.InvokeAsync("resume", ct);
+        else
+            await host.RequestAsync("resume at", "speed_requested", new JsonObject { ["speed"] = speed }, ct);
         try
         {
             return await WaitPair(condition, timeoutSeconds);
@@ -301,7 +305,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
                     errors.Add((i == 0 ? host : client, line, frames));
         if (failure == null && errors.Count == 0) return result!;
 
-        var evidence = (failure as CaseFailure)?.Evidence?.DeepClone() ?? new JsonObject();
+        // The work's own evidence when it passed, so a logged error does not hide what the case found.
+        var evidence = (failure == null ? result?.DeepClone() : (failure as CaseFailure)?.Evidence?.DeepClone()) ?? new JsonObject();
         string attribution;
         if (evidence["desync"] is JsonObject desync)
         {
@@ -325,7 +330,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             {
                 ["peer"] = e.Peer.Role, ["line"] = e.Line, ["frames"] = new JsonArray(e.Frames.Select(f => (JsonNode)f).ToArray()),
             }).ToArray());
-        var message = failure?.Message ?? $"The {errors[0].Peer.Role} logged an error: {errors[0].Line}";
+        var message = failure?.Message
+            ?? $"The {errors[0].Peer.Role} logged an error ({errors.Count} new in all; the case's own checks passed): {errors[0].Line}";
         throw new CaseFailure(message + "; " + attribution, evidence);
     }
 

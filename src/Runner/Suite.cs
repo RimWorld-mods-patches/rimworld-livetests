@@ -193,13 +193,16 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
                 new JsonObject { ["frames"] = new JsonArray(frames.Select(f => (JsonNode)f).ToArray()) }, ct);
             return found["mod"] == null
                 ? $"no mod could be attributed: every frame of {source} is the game's, Harmony's or the harness's"
-                : $"likely culprit: {found["mod"]} ({found["package_id"]}), at {found["frame"]}, from {source}";
+                : $"likely culprit: {found["mod"]} ({found["package_id"]}), at {Frame((string?)found["frame"])}, from {source}";
         }
         catch (TimeoutException)
         {
             return $"no mod could be attributed: the {peer.Role} game did not answer";
         }
     }
+
+    // A stack line without its leading "at ", so it reads after "at" in a message.
+    private static string Frame(string? frame) => frame is { } f && f.StartsWith("at ") ? f[3..] : frame ?? "";
 
     /// <summary>Runs the work on every game in turn.</summary>
     protected async Task<JsonObject[]> Each(Func<Peer, Task<JsonObject>> work)
