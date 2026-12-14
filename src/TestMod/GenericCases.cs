@@ -20,11 +20,15 @@ namespace LiveTests;
 public sealed class NamedThings : GameComponent
 {
     public Dictionary<string, int> ids = new();
+    /// <summary>Maps made by <c>Live: new map</c>, by name, to their unique ID.</summary>
+    public Dictionary<string, int> maps = new();
     public NamedThings(Game game) { }
     public override void ExposeData()
     {
         Scribe_Collections.Look(ref ids, "mpLiveNamedThings", LookMode.Value, LookMode.Value);
+        Scribe_Collections.Look(ref maps, "mpLiveNamedMaps", LookMode.Value, LookMode.Value);
         ids ??= new Dictionary<string, int>();
+        maps ??= new Dictionary<string, int>();
     }
 }
 
@@ -81,28 +85,33 @@ public static partial class Actions
         Require(Str(request, "floor") is not { } floor || DefDatabase<TerrainDef>.GetNamedSilentFail(floor) != null, $"Unknown floor {Str(request, "floor")}");
         var materials = Int(request, "materials", 1);
         Require(materials >= 1, $"materials is how many times a frame's cost it holds, at least 1, not {materials}");
+        MapByName(Str(request, "map"));
         SpawnNamed(name, def.defName, Flag(request, "frame"), Flag(request, "forbidden"), Flag(request, "powered"), Str(request, "floor"),
-            materials);
+            materials, Str(request, "map"));
     }
 
-    /// <summary>Spawns a pawn of "kind" without a faction near the colony, unconscious from anesthetic when "downed".</summary>
+    /// <summary>
+    /// Spawns a pawn of "kind" without a faction near the colony, unconscious from anesthetic when "downed", on the map
+    /// named "map" (by default the home map).
+    /// </summary>
     [DebugAction(Category, "Live: spawn pawn", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void SpawnPawnRequest()
     {
         var request = Request();
         var kind = DefDatabase<PawnKindDef>.GetNamedSilentFail(Str(request, "kind") ?? "");
         Require(Str(request, "name") != null && kind != null, $"Unknown pawn kind {Str(request, "kind")}");
-        SpawnNamedPawn(Str(request, "name"), kind.defName, Flag(request, "downed"));
+        MapByName(Str(request, "map"));
+        SpawnNamedPawn(Str(request, "name"), kind.defName, Flag(request, "downed"), Str(request, "map"));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void SpawnNamedPawn(string name, string kindName, bool downed)
+    public static void SpawnNamedPawn(string name, string kindName, bool downed, string mapName)
     {
         RequireSynchronized("Spawning must be synchronized");
         Require(!Named.ids.ContainsKey(name), $"{name} already exists");
-        var map = Find.Maps.First();
+        var map = MapByName(mapName);
         var cell = GenRadial.RadialCellsAround(map.Center, 40, true)
-            .First(c => c.Standable(map) && !c.Fogged(map) && c.GetFirstPawn(map) == null && map.reachability.CanReachColony(c));
+            .First(c => c.Standable(map) && !c.Fogged(map) && c.GetFirstPawn(map) == null && ReachesColony(map, c));
         var pawn = PawnGenerator.GeneratePawn(DefDatabase<PawnKindDef>.GetNamed(kindName));
         GenSpawn.Spawn(pawn, cell, map);
         if (downed) pawn.health.AddHediff(HediffDefOf.Anesthetic);
@@ -115,7 +124,7 @@ public static partial class Actions
     /// violence, and able to do every work type in "work" (such as ["Hunting"]); with "only" those are its only work, at
     /// priority 1. It is never downed, rested and fed, and has "joy" recreation when given (0 to 1). It wears what a
     /// colonist is generated with and holds no weapon, or the weapon def "weapon". It spawns on a free cell near the
-    /// named thing "near", or near the map's centre.
+    /// named thing "near", or near the centre of the map named "map" (by default the home map).
     /// </summary>
     [DebugAction(Category, "Live: colonist", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void ColonistRequest()
@@ -130,17 +139,21 @@ public static partial class Actions
         Require(weapon == null || DefDatabase<ThingDef>.GetNamedSilentFail(weapon) is { IsWeapon: true }, $"{weapon} is not a weapon");
         var joy = request.TryGetProperty("joy", out var value) && value.ValueKind == JsonValueKind.Number ? value.GetSingle() : -1f;
         Require(joy is -1f or >= 0f and <= 1f, $"joy is a level from 0 to 1, not {joy}");
-        MakeColonist(Str(request, "name"), Str(request, "near"), Flag(request, "violent"), work, Flag(request, "only"), weapon, joy);
+        Require(Str(request, "near") == null || Str(request, "map") == null, "Give \"near\" or \"map\", not both: near puts the colonist on that thing's map");
+        MapByName(Str(request, "map"));
+        MakeColonist(Str(request, "name"), Str(request, "near"), Flag(request, "violent"), work, Flag(request, "only"), weapon, joy,
+            Str(request, "map"));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void MakeColonist(string name, string near, bool violent, string[] work, bool only, string weapon, float joy)
+    public static void MakeColonist(string name, string near, bool violent, string[] work, bool only, string weapon, float joy,
+        string mapName)
     {
         RequireSynchronized("Making a colonist must be synchronized");
         Require(name != null && !Named.ids.ContainsKey(name), $"{name ?? "A colonist without a name"} already exists");
         var center = near == null ? null : NamedThing(near);
         Require(center == null || center.Spawned, $"{near} is not spawned");
-        var map = center?.Map ?? Find.Maps.First();
+        var map = center?.Map ?? MapByName(mapName);
         var types = work.Select(w => DefDatabase<WorkTypeDef>.GetNamed(w)).ToList();
         var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
             canGeneratePawnRelations: false, mustBeCapableOfViolence: violent, dontGiveWeapon: true,
@@ -167,7 +180,7 @@ public static partial class Actions
         var from = center?.Position ?? map.Center;
         var cell = GenRadial.RadialCellsAround(from, center == null ? 40 : 10, false)
             .Where(c => c.InBounds(map) && c.Standable(map) && !c.Fogged(map) && c.GetFirstPawn(map) == null
-                && (center != null || map.reachability.CanReachColony(c)))
+                && (center != null || ReachesColony(map, c)))
             .DefaultIfEmpty(IntVec3.Invalid)
             .First();
         Require(cell.IsValid, $"No free cell near {near ?? "the map's centre"} for {name}");
@@ -183,12 +196,13 @@ public static partial class Actions
     /// be rebuilt. Rebuilding after n failures of the same thing takes about n + 1 times its cost, a little more when the
     /// rounding goes against it, so a case that waits for every frame to finish should give it several times its cost.
     /// </param>
-    public static void SpawnNamed(string name, string defName, bool frame, bool forbidden, bool powered, string floor, int materials)
+    public static void SpawnNamed(string name, string defName, bool frame, bool forbidden, bool powered, string floor, int materials,
+        string mapName)
     {
         RequireSynchronized("Spawning must be synchronized");
         Require(!Named.ids.ContainsKey(name), $"{name} already exists");
         var def = DefDatabase<ThingDef>.GetNamed(defName);
-        var map = Find.Maps.First();
+        var map = MapByName(mapName);
         // Deterministic search from the centre: this runs inside a synchronized command on every peer.
         var item = def.category == ThingCategory.Item;
         var flooring = floor == null ? null : DefDatabase<TerrainDef>.GetNamed(floor);
@@ -200,7 +214,7 @@ public static partial class Actions
                     && GenAdj.OccupiedRect(c, Rot4.North, def.Size).ExpandedBy(1).All(o => o.InBounds(map) && o.Standable(map) && !o.Fogged(map)
                         && (flooring == null || o.GetFirstItem(map) == null && o.GetEdifice(map) == null))
                     // Colonists must be able to walk there, for cases where they work on it.
-                    && map.reachability.CanReachColony(c));
+                    && ReachesColony(map, c));
         if (flooring != null)
         {
             // The floor a player would build first, such as the factory floor some production buildings need.
@@ -447,29 +461,39 @@ public static partial class Actions
         Emit("designated", new { type = type.FullName, cell = cell.ToString() });
     }
 
-    /// <summary>Everything the named things save. Equal output on both peers means equal state.</summary>
+    /// <summary>
+    /// Everything the named things save, each with the unique ID of its map. Equal output on both peers means equal
+    /// state. Counts, areas and designations are the home map's; with more maps, "maps" lists each one's ID, name, tile
+    /// and size, and "other_maps" holds the other maps' counts, areas and designations by ID.
+    /// </summary>
     [DebugAction(Category, "Live: inspect", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Inspect()
     {
         var things = new Dictionary<string, object>();
-        var counts = new Dictionary<string, int>();
-        var areas = new Dictionary<string, int>();
-        var designations = new Dictionary<string, int>();
         var windows = new Dictionary<string, int>();
         var request = File.Exists(Environment.GetEnvironmentVariable("LIVETEST_REQUEST") ?? "") ? Request() : default;
+        var counted = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("count", out var defs)
+            ? defs.EnumerateArray().Select(d => d.GetString()).ToArray() : Array.Empty<string>();
+        var home = Current.Game != null && Find.Maps.Count > 0 ? MapContents(Find.Maps.First(), counted) : MapContents(null, counted);
+        object maps = null, otherMaps = null;
         if (Current.Game != null && Find.Maps.Count > 0)
         {
-            var map = Find.Maps.First();
             if (request.ValueKind == JsonValueKind.Object && request.TryGetProperty("windows", out var types))
                 foreach (var type in types.EnumerateArray().Select(t => t.GetString()))
                     windows[type] = Find.WindowStack.Windows.Count(w => w.GetType().FullName == type);
-            if (request.ValueKind == JsonValueKind.Object && request.TryGetProperty("count", out var defs))
-                foreach (var def in defs.EnumerateArray().Select(d => d.GetString()))
-                    counts[def] = map.listerThings.AllThings.Count(t => t.def.defName == def);
-            foreach (var area in map.areaManager.AllAreas)
-                areas[AreaKey(area)] = area.TrueCount;
-            foreach (var group in map.designationManager.AllDesignations.GroupBy(d => d.def.defName))
-                designations[group.Key] = group.Count();
+            if (Find.Maps.Count > 1)
+            {
+                maps = Find.Maps.OrderBy(m => m.uniqueID).Select(m => new
+                {
+                    id = m.uniqueID, name = MapName(m), tile = (int)m.Tile, size = new[] { m.Size.x, m.Size.z },
+                }).ToArray();
+                otherMaps = Find.Maps.Skip(1).OrderBy(m => m.uniqueID).ToDictionary(m => m.uniqueID.ToString(), m =>
+                {
+                    var contents = MapContents(m, counted);
+                    // Named members: the serializer writes no tuple fields.
+                    return (object)new { counts = contents.Counts, areas = contents.Areas, designations = contents.Designations };
+                });
+            }
         }
         if (Current.Game != null)
             foreach (var (name, id) in Named.ids.OrderBy(p => p.Key))
@@ -478,7 +502,7 @@ public static partial class Actions
                 // A pawn saves too much that legitimately differs between peers (UI, caches); report what matters.
                 things[name] = new
                 {
-                    id, spawned = thing?.Spawned ?? false, holder = thing?.ParentHolder?.ToString(),
+                    id, map = thing?.MapHeld?.uniqueID ?? -1, spawned = thing?.Spawned ?? false, holder = thing?.ParentHolder?.ToString(),
                     saved = thing == null || thing is Pawn ? null : Scribe.saver.DebugOutputFor(thing),
                     style = thing is Pawn { story: not null } pawn
                         ? $"{pawn.story.hairDef?.defName} {pawn.story.HairColor} {pawn.style?.beardDef?.defName}" : null,
@@ -489,6 +513,34 @@ public static partial class Actions
             .OrderBy(p => p.thingIDNumber)
             .Select(p => $"{p.LabelShort}: {p.CurJobDef?.defName ?? "none"}{(p.Drafted ? " drafted" : "")}{(p.WorkTypeIsDisabled(WorkTypeDefOf.Construction) ? " cannot-construct" : "")}")
             .ToArray();
-        Emit("inspected", new { tick, things, counts, areas, designations, windows, colonists });
+        var inspected = new Dictionary<string, object>
+        {
+            ["tick"] = tick, ["things"] = things, ["counts"] = home.Counts, ["areas"] = home.Areas, ["designations"] = home.Designations,
+            ["windows"] = windows, ["colonists"] = colonists,
+        };
+        // With one map there are no maps or other_maps.
+        if (maps != null)
+        {
+            inspected["maps"] = maps;
+            inspected["other_maps"] = otherMaps;
+        }
+        Emit("inspected", inspected);
+    }
+
+    // How many things of each counted def a map holds, and its areas' and designations' sizes.
+    private static (Dictionary<string, int> Counts, Dictionary<string, int> Areas, Dictionary<string, int> Designations) MapContents(
+        Map map, string[] counted)
+    {
+        var counts = new Dictionary<string, int>();
+        var areas = new Dictionary<string, int>();
+        var designations = new Dictionary<string, int>();
+        if (map == null) return (counts, areas, designations);
+        foreach (var def in counted)
+            counts[def] = map.listerThings.AllThings.Count(t => t.def.defName == def);
+        foreach (var area in map.areaManager.AllAreas)
+            areas[AreaKey(area)] = area.TrueCount;
+        foreach (var group in map.designationManager.AllDesignations.GroupBy(d => d.def.defName))
+            designations[group.Key] = group.Count();
+        return (counts, areas, designations);
     }
 }
