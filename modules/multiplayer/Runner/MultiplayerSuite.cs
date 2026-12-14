@@ -42,6 +42,15 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// <summary>Snapshot fields both peers must agree on in every pair check.</summary>
     protected virtual string[] FixtureKeys => [];
 
+    /// <summary>
+    /// Records desync traces with their stacks in both games, so a desync fails the case with the method where the
+    /// games parted. It slows the games down, so it is off by default.
+    /// </summary>
+    protected virtual bool DesyncTraces => false;
+
+    /// <summary>How long a desynced game waits for the host's traces.</summary>
+    private const int HostTracesSeconds = 10;
+
     /// <summary>How long <see cref="WaitState"/> waits for a game that still runs to stop.</summary>
     protected const int PauseGraceSeconds = 10;
 
@@ -61,16 +70,18 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// </summary>
     protected async Task<JsonNode> Connect(ConfigSync configs)
     {
-        await host.RequestAsync("host", "host_requested", new JsonObject { ["sync_configs"] = configs != ConfigSync.Off }, ct);
+        await host.RequestAsync("host", "host_requested",
+            new JsonObject { ["sync_configs"] = configs != ConfigSync.Off, ["desync_traces"] = DesyncTraces }, ct);
         // Hosting is asynchronous: wait for the actual playing state before joining.
         await Until(async () => (bool?)(await host.SnapshotAsync(ct))["connected"] == true, 60, "Host did not start");
         if (configs == ConfigSync.Off)
         {
-            await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+            await client.RequestAsync("join", "join_requested", JoinRequest(), ct);
             return Arr(await WaitPair());
         }
-        var answer = await client.RequestAsync("join", "join_configs",
-            new JsonObject { ["configs"] = configs == ConfigSync.Accept ? "accept" : "decline" }, ct, timeoutSeconds: 120);
+        var request = JoinRequest();
+        request["configs"] = configs == ConfigSync.Accept ? "accept" : "decline";
+        var answer = await client.RequestAsync("join", "join_configs", request, ct, timeoutSeconds: 120);
         if (answer["restart"] is JsonObject restart)
             await client.RestartAsync(restart.ToDictionary(v => v.Key, v => (string)v.Value!), ct);
         // A restarted client joins by itself, as Multiplayer's restart makes it, and loads the world again.
@@ -119,7 +130,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             && (bool?)s["reload_reconstructed"] == true && (bool?)s["connected"] == true, 90,
             "The host made no join point");
         await client.RestartAsync(new Dictionary<string, string>(), ct);
-        await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+        await client.RequestAsync("join", "join_requested", JoinRequest(), ct);
         var after = await WaitPair(timeoutSeconds: 180);
         if ((string?)after[0]["process_stamp"] != (string?)before[0]["process_stamp"])
             throw new CaseFailure("The host's game restarted during the warm join");
@@ -133,6 +144,35 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         };
     }
 
+    /// <summary>
+    /// A join request. A game that restarts reads Multiplayer's tracing mode from its settings again, so every join
+    /// asks for traces again.
+    /// </summary>
+    private JsonObject JoinRequest() => new() { ["desync_traces"] = DesyncTraces };
+
+    /// <summary>
+    /// Runs the game until the condition holds on both peers' snapshots, then pauses. A desync fails at once, at the
+    /// timer where the games parted, with both games' traces when the suite records them (<see cref="DesyncTraces"/>),
+    /// rather than later on a compare it causes. The pair check compares <see cref="FixtureKeys"/> while the game
+    /// runs, with the client a few ticks behind, so they must be ones that hold while it runs, or none, as here.
+    /// </summary>
+    protected async Task<JsonObject[]> RunPairUntil(Func<JsonObject[], bool> condition, int timeoutSeconds = 120)
+    {
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            return await WaitPair(condition, timeoutSeconds);
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+    }
+
+    /// <summary>
+    /// Waits until both peers are playing, caught up, not desynced and agree on the fixture, and the condition holds.
+    /// A desync fails at once: see <see cref="DesyncFailureAsync"/>.
+    /// </summary>
     protected async Task<JsonObject[]> WaitPair(Func<JsonObject[], bool>? condition = null, int timeoutSeconds = 60)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
@@ -141,7 +181,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         {
             var pair = new[] { await host.SnapshotAsync(ct), await client.SnapshotAsync(ct) };
             if (pair.Any(v => (bool?)v["desynced"] == true))
-                throw new CaseFailure("Desync detected: " + Acceptance.Show(pair));
+                throw await DesyncFailureAsync(pair);
             try
             {
                 MultiplayerAcceptance.AssertPair(pair, FixtureKeys);
@@ -156,6 +196,36 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
                 throw new TimeoutException("Peers did not converge: " + last);
             await Task.Delay(500, ct);
         }
+    }
+
+    /// <summary>
+    /// The failure for a desync: where the games parted, and as evidence the desync as the game that found it reports
+    /// it, with both games' traces when the suite records them. The host's traces reach that game a moment after the
+    /// desync; after <see cref="HostTracesSeconds"/> the failure goes without them.
+    /// </summary>
+    private async Task<CaseFailure> DesyncFailureAsync(JsonObject[] pair)
+    {
+        var index = Array.FindIndex(pair, v => (bool?)v["desynced"] == true);
+        var peer = index == 0 ? host : client;
+        var snapshot = pair[index];
+        var deadline = DateTime.UtcNow.AddSeconds(HostTracesSeconds);
+        // Multiplayer marks the session desynced before it opens the desync window, which the test mod reads.
+        while (snapshot["desync"] is not JsonObject desync || (DesyncTraces && (bool?)desync["host_traces_received"] != true))
+        {
+            if (DateTime.UtcNow >= deadline) break;
+            await Task.Delay(500, ct);
+            snapshot = await peer.SnapshotAsync(ct);
+        }
+        if (snapshot["desync"] is not JsonObject found)
+            return new CaseFailure($"Desync found by the {peer.Role}, which reported no details: " + Acceptance.Show(pair),
+                new JsonObject { ["peers"] = Arr(pair) });
+        var traces = DesyncTraces ? await peer.EventAsync("desync traces", "desync_traces", ct) : null;
+        return new CaseFailure(Desyncs.Detail(peer.Role, found, traces), new JsonObject
+        {
+            ["desync"] = found.DeepClone(),
+            ["traces"] = traces?.DeepClone(),
+            ["peers"] = Arr(pair),
+        });
     }
 
     /// <summary>
