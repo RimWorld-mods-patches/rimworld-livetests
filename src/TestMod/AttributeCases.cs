@@ -14,7 +14,7 @@ public static partial class Actions
     // Harmony and which pack lists the copy RimWorld loaded depends on the load order.
     private static readonly string[] CoreNamespaces = ["Verse.", "RimWorld.", "LudeonTK.", "HarmonyLib.", "MonoMod.", "System.", "UnityEngine.", "Unity.", "Mono."];
 
-    private static readonly string[] NotCulprits = ["brrainz.harmony", "redeyedev.rimapi", "romangr.rimapi.debugactions", "livetests.testmod"];
+    private static readonly string[] NotCulprits = ["brrainz.harmony", "redeyedev.rimapi", "livetests.testmod"];
 
     /// <summary>
     /// Names the mod whose assembly holds the first of "frames" that is not the game's, the runtime's, Harmony's or

@@ -273,18 +273,21 @@ internal sealed partial class Peer : IDisposable
     public async Task InvokeAsync(string name, CancellationToken ct)
     {
         var fullName = "Live: " + name;
-        // RIMAPI 1.12 does not URL-decode query strings, so filter on a value that needs no encoding.
-        var listUrl = BaseUrl + "/api/v1/debug-actions/debug-actions?filter=" + Assembly;
+        var listUrl = BaseUrl + "/api/v1/dev/debug-actions?filter=" + Uri.EscapeDataString(fullName);
         JsonNode? discovered;
         try
         {
-            discovered = JsonNode.Parse(await Http.GetStringAsync(listUrl, ct));
+            using var response = await Http.GetAsync(listUrl, ct);
+            discovered = ParseAnswer(response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            if ((bool?)discovered?["success"] != true)
+                throw new InvalidOperationException(
+                    $"Discovering '{fullName}' on {Role} failed: {ApiError(response.StatusCode, discovered)}");
         }
-        catch (HttpRequestException e)
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
         {
             throw new InvalidOperationException($"Discovering '{fullName}' on {Role} failed: {e.Message}");
         }
-        var matches = discovered?["actions"]?.AsArray()
+        var matches = discovered?["data"]?["actions"]?.AsArray()
             .Where(a => (string?)a?["name"] == fullName && (string?)a?["category"] == Category && (string?)a?["assembly"] == Assembly)
             .ToList() ?? [];
         if (matches.Count != 1)
@@ -293,21 +296,47 @@ internal sealed partial class Peer : IDisposable
         if ((bool?)action["is_runnable"] != true || string.IsNullOrEmpty((string?)action["id"]))
             throw new InvalidOperationException($"'{fullName}' is not runnable on {Role}");
 
-        var runUrl = BaseUrl + "/api/v1/debug-actions/debug-actions/run?id=" + Uri.EscapeDataString((string)action["id"]!);
-        JsonNode? result;
+        var runUrl = BaseUrl + "/api/v1/dev/debug-actions/run?id=" + Uri.EscapeDataString((string)action["id"]!);
         try
         {
             using var content = new StringContent("{}", Encoding.UTF8, "application/json");
             using var response = await Http.PostAsync(runUrl, content, ct);
-            result = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct));
+            // RIMAPI answers a refused or failed action with an error status and its reason in the body.
+            var result = ParseAnswer(response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            evidence.Add((JsonNode)new JsonObject { ["peer"] = Role, ["action"] = name, ["result"] = result?.DeepClone() });
+            if ((bool?)result?["success"] != true)
+                throw new InvalidOperationException($"'{fullName}' failed on {Role}: {ApiError(response.StatusCode, result)}");
         }
         catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
         {
             throw new InvalidOperationException($"'{fullName}' on {Role}: outcome uncertain, not retried: {e.Message}");
         }
-        evidence.Add((JsonNode)new JsonObject { ["peer"] = Role, ["action"] = name, ["result"] = result?.DeepClone() });
-        if ((bool?)result?["success"] != true)
-            throw new InvalidOperationException($"'{fullName}' failed on {Role}: {result?["error"] ?? result}");
+    }
+
+    /// <summary>RIMAPI's JSON answer; an answer that is not JSON, such as a proxy's page or an empty body, keeps its status.</summary>
+    internal static JsonNode? ParseAnswer(HttpStatusCode status, string body)
+    {
+        try
+        {
+            return JsonNode.Parse(body);
+        }
+        catch (System.Text.Json.JsonException e)
+        {
+            throw new System.Text.Json.JsonException($"HTTP {(int)status}, answer not JSON: {e.Message}", e);
+        }
+    }
+
+    /// <summary>
+    /// RIMAPI's reason for a failed request: the HTTP status, the error code and the messages, such as
+    /// "HTTP 400 validation_error: Request validation failed: id is required".
+    /// </summary>
+    internal static string ApiError(HttpStatusCode status, JsonNode? body)
+    {
+        var errors = body?["errors"] is JsonArray list
+            ? string.Join("; ", list.Select(e => e?.ToString()).Where(e => !string.IsNullOrEmpty(e)))
+            : "";
+        var code = body?["error_code"] is JsonValue value && value.TryGetValue<string>(out var text) ? " " + text : "";
+        return $"HTTP {(int)status}{code}: {(errors.Length > 0 ? errors : body?.ToJsonString() ?? "no answer")}";
     }
 
     /// <summary>Invokes an action and waits for the first new [LIVE] event with the given phase.</summary>

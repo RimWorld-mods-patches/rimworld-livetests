@@ -21,7 +21,7 @@ public static partial class Actions
     private static string configAnswer;
 
     // The harness's own mods, whose settings are each peer's (RIMAPI's holds its port): never synced or compared.
-    private static readonly string[] HarnessMods = ["redeyedev.rimapi", "romangr.rimapi.debugactions", "livetests.testmod"];
+    private static readonly string[] HarnessMods = ["redeyedev.rimapi", "livetests.testmod"];
 
     private static void IgnoreHarnessConfigs() =>
         SyncConfigs.ignoredConfigsModIds = SyncConfigs.ignoredConfigsModIds.Union(HarnessMods).ToArray();

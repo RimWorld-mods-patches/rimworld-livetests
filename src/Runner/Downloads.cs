@@ -25,7 +25,7 @@ internal sealed record PinnedMod(string PackageId, string Name, string? Version,
 /// </summary>
 internal sealed class Manifest(string name, string? issues, IReadOnlyList<PinnedMod> mods)
 {
-    public const string HarmonyId = "brrainz.harmony", RimApiId = "redeyedev.rimapi", DebugActionsId = "romangr.rimapi.debugactions";
+    public const string HarmonyId = "brrainz.harmony", RimApiId = "redeyedev.rimapi";
     public const string TestModId = "livetests.testmod";
 
     public static readonly Manifest Embedded = LoadEmbedded();
