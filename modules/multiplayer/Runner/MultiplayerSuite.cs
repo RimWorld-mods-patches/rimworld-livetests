@@ -316,9 +316,10 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         if (failure is not null and not CaseFailure and not TimeoutException && evidence is JsonObject withException)
             withException["exception"] = failure.ToString();
         string attribution;
-        if (evidence["desync"] is JsonObject desync)
+        // The work's result may be any node, such as an array; only an object holds a desync.
+        if (evidence is JsonObject withDesync && withDesync["desync"] is JsonObject desync)
         {
-            if (evidence["traces"] is JsonObject traces)
+            if (withDesync["traces"] is JsonObject traces)
             {
                 var own = (string?)traces["local_traces"];
                 var hostTraces = (string?)traces["host_traces"];
