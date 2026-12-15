@@ -24,6 +24,28 @@ public class ModConfigsTests
     }
 
     [Test]
+    public void APeerWritesSettingsIntoItsConfigFolderUnderTheLoadedFolderName()
+    {
+        var run = Path.Combine(Path.GetTempPath(), "livetest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var peer = new Peer("client", run, new Journal(Path.Combine(run, "journal.json"), TextWriter.Null), [])
+            {
+                ModFolders = new Dictionary<string, (string Loaded, string Source)> { ["author.mod"] = ("zz-livetest-mod-author.mod", run) },
+            };
+            Directory.CreateDirectory(Path.Combine(peer.Profile, "Config"));
+            var written = peer.WriteModConfigs(new Dictionary<string, string> { ["Author.Mod:MyMod"] = "<SettingsBlock/>" });
+            Assert.That(written, Is.EqualTo(new[] { "Mod_zz-livetest-mod-author.mod_MyMod.xml" }));
+            Assert.That(File.ReadAllText(Path.Combine(peer.Profile, "Config", written[0])), Is.EqualTo("<SettingsBlock/>"));
+            Assert.Throws<SetupException>(() => peer.WriteModConfigs(new Dictionary<string, string> { ["other.mod:M"] = "" }));
+        }
+        finally
+        {
+            if (Directory.Exists(run)) Directory.Delete(run, recursive: true);
+        }
+    }
+
+    [Test]
     public void FileNamesAreSanitizedAsRimWorldDoes() =>
         Assert.That(ModConfigs.FileName("zz-livetest-mod-a.b", "My{Mod}"), Is.EqualTo("Mod_zz-livetest-mod-a.b_My_Mod_.xml"));
 
