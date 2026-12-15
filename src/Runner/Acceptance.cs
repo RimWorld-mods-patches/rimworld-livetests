@@ -90,24 +90,35 @@ internal static partial class Acceptance
         var lines = Peer.Ansi().Replace(text, "").Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!ErrorLine().IsMatch(lines[i]) && !markers.Any(m => lines[i].Contains(m))) continue;
-            // RimWorld puts a [Ref ...] line between the message and the trace.
-            var frame = lines.Skip(i + 1).Take(2).Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("at "));
-            yield return frame == null ? lines[i] : lines[i] + " | " + frame;
+            if (!IsError(lines[i], markers)) continue;
+            yield return ErrorKey(lines, i);
         }
     }
 
     /// <summary>
-    /// As <see cref="LoggedErrors"/>, each error line with its stack frames, up to 40, without their timestamps. A
-    /// frame is an exception's "at …" or "(wrapper …)" line, or a line of Unity's own stack, "Ns.Type:Method (…)". The
-    /// frames may follow the message after RimWorld's [Ref …] line and a few lines of exception text.
+    /// What a known issue is matched against for the error on line <paramref name="index"/>, by the report and by a
+    /// case alike: the line, with the exception's first "at …" frame after " | " when one of the next two lines is
+    /// one. RimWorld puts a [Ref …] line between the message and the trace.
     /// </summary>
-    public static List<(string Line, List<string> Frames)> ErrorStacks(IReadOnlyList<string> lines, IReadOnlyCollection<string> markers)
+    public static string ErrorKey(IReadOnlyList<string> lines, int index)
     {
-        var errors = new List<(string, List<string>)>();
+        var frame = lines.Skip(index + 1).Take(2).Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("at "));
+        return frame == null ? lines[index] : lines[index] + " | " + frame;
+    }
+
+    /// <summary>
+    /// As <see cref="LoggedErrors"/>, each error line with its known-issue key (<see cref="ErrorKey"/>) and its stack
+    /// frames, up to 40, without their timestamps. A frame is an exception's "at …" or "(wrapper …)" line, or a line
+    /// of Unity's own stack, "Ns.Type:Method (…)". The frames may follow the message after RimWorld's [Ref …] line
+    /// and a few lines of exception text.
+    /// </summary>
+    public static List<(string Line, string Key, List<string> Frames)> ErrorStacks(IReadOnlyList<string> lines,
+        IReadOnlyCollection<string> markers)
+    {
+        var errors = new List<(string, string, List<string>)>();
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!ErrorLine().IsMatch(lines[i]) && !markers.Any(m => lines[i].Contains(m))) continue;
+            if (!IsError(lines[i], markers)) continue;
             var frames = new List<string>();
             for (var j = i + 1; j < lines.Count && frames.Count < 40; j++)
             {
@@ -118,10 +129,13 @@ internal static partial class Acceptance
                 else if (frames.Count > 0 || j - i > 4 || LevelLine().IsMatch(lines[j]))
                     break;
             }
-            errors.Add((lines[i], frames));
+            errors.Add((lines[i], ErrorKey(lines, i), frames));
         }
         return errors;
     }
+
+    private static bool IsError(string line, IReadOnlyCollection<string> markers) =>
+        ErrorLine().IsMatch(line) || markers.Any(line.Contains);
 
     [GeneratedRegex(@"^\d\d:\d\d:\d\d\s+")]
     private static partial Regex Timestamp();

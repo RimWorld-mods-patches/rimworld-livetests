@@ -228,5 +228,11 @@ public class AcceptanceTests
         Assert.That(errors[1].Frames, Is.EqualTo(new[] { "at Verse.Log.Error(String text) [0x20]", "at Verse.AI.Pawn_JobTracker.TryFindAndStartJob() [0x95]" }));
         Assert.That(errors[2].Frames, Is.EqualTo(new[] { "UnityEngine.StackTraceUtility:ExtractStackTrace ()", "Verse.Log:Error (string)", "MyMod.Comp:CompTick ()" }));
         Assert.That(errors[3].Frames, Is.Empty);
+        // A case matches known issues on the report's key, not on its first frame: the timestamped trace of the second
+        // error and Unity's stack of the third give the report no frame.
+        Assert.That(errors.Select(e => e.Key),
+            Is.EqualTo(Acceptance.LoggedErrors(string.Join("\n", lines), ["INFO MpServerLog Error:"])));
+        Assert.That(errors[1].Key, Is.EqualTo(lines[5]));
+        Assert.That(errors[2].Key, Is.EqualTo(lines[9]));
     }
 }

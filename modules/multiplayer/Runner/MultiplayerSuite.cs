@@ -288,20 +288,28 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
         {
             result = await work();
         }
-        catch (Exception e) when (e is CaseFailure or TimeoutException)
+        // Any failure of the work, not only a CaseFailure or a timeout: a JSON read's cast or a harness error too. A
+        // blocked case stays blocked, and a cancelled run stops; an HTTP timeout is a cancellation of its own, and
+        // fails.
+        catch (Exception e)
+            when (e is not CaseBlocked && !(e is OperationCanceledException && ct.IsCancellationRequested))
         {
             failure = e;
         }
         var known = KnownIssue.LoadEmbedded();
         var errors = new List<(Peer Peer, string Line, List<string> Frames)>();
         for (var i = 0; i < 2; i++)
-            foreach (var (line, frames) in Acceptance.ErrorStacks(tails[i].ReadNewLines(), MultiplayerErrorMarkers))
-                // As the report matches them: on the line alone, or with its first frame.
-                if (KnownIssue.Match(known, line) == null && (frames.Count == 0 || KnownIssue.Match(known, line + " | " + frames[0]) == null))
+            foreach (var (line, key, frames) in
+                     Acceptance.ErrorStacks(tails[i].ReadNewLines(), MultiplayerErrorMarkers))
+                // On the same key the report matches on.
+                if (KnownIssue.Match(known, key) == null)
                     errors.Add((i == 0 ? host : client, line, frames));
         if (failure == null && errors.Count == 0) return result!;
 
         var evidence = (failure as CaseFailure)?.Evidence?.DeepClone() ?? new JsonObject();
+        // Another exception keeps its type and stack in the evidence, as the case's detail has only its message.
+        if (failure is not null and not CaseFailure and not TimeoutException && evidence is JsonObject withException)
+            withException["exception"] = failure.ToString();
         string attribution;
         if (evidence["desync"] is JsonObject desync)
         {
@@ -325,7 +333,12 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             {
                 ["peer"] = e.Peer.Role, ["line"] = e.Line, ["frames"] = new JsonArray(e.Frames.Select(f => (JsonNode)f).ToArray()),
             }).ToArray());
-        var message = failure?.Message ?? $"The {errors[0].Peer.Role} logged an error: {errors[0].Line}";
+        var message = failure switch
+        {
+            null => $"The {errors[0].Peer.Role} logged an error: {errors[0].Line}",
+            CaseFailure or TimeoutException => failure.Message,
+            _ => $"{failure.GetType().Name}: {failure.Message}",
+        };
         throw new CaseFailure(message + "; " + attribution, evidence);
     }
 

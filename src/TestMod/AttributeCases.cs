@@ -48,33 +48,10 @@ public static partial class Actions
         Emit("attributed", new { mod = (string)null, package_id = (string)null, frame = (string)null, type = (string)null });
     }
 
-    // The type a frame names: the longest dotted prefix of its method path that is a loaded type.
+    // The loaded type a frame names (see StackFrames.TypeName).
     private static Type FrameType(string frame)
     {
-        var text = frame.Trim();
-        foreach (var prefix in new[] { "at ", "(wrapper dynamic-method) ", "(wrapper managed-to-native) " })
-        {
-            if (text.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                text = text.Substring(prefix.Length).Trim();
-            }
-        }
-
-        // The method path ends at its parameters, at the space before a desync trace's method name, or at the colon
-        // before the method in Unity's stack ("Ns.Type:Method (…)").
-        var end = text.IndexOfAny([' ', '(', ':']);
-        var path = (end < 0 ? text : text.Substring(0, end)).Replace('/', '+');
-        var parts = path.Split('.');
-        // By full name only: a bare namespace segment must not match a type of that short name.
-        for (var count = parts.Length; count >= Math.Min(2, parts.Length); count--)
-        {
-            var name = string.Join(".", parts.Take(count));
-            if (GenTypes.GetTypeInAnyAssembly(name) is { } type)
-            {
-                return type;
-            }
-        }
-
-        return null;
+        var name = StackFrames.TypeName(frame, n => GenTypes.GetTypeInAnyAssembly(n) != null);
+        return name == null ? null : GenTypes.GetTypeInAnyAssembly(name);
     }
 }

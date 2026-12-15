@@ -18,5 +18,6 @@
     <!-- The test mod builds against reference assemblies, which cannot run here; this file uses no RimWorld type. -->
     <Compile Include="../TestMod/EnumValues.cs" Link="TestMod/EnumValues.cs" />
     <Compile Include="../TestMod/FreeTile.cs" Link="TestMod/FreeTile.cs" />
+    <Compile Include="../TestMod/StackFrames.cs" Link="TestMod/StackFrames.cs" />
   </ItemGroup>
 </Project>
