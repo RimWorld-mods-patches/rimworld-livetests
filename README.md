@@ -1,10 +1,10 @@
 # RimWorld live tests
 
 A harness that tests RimWorld mods in the real game. The runner starts one or more muted RimWorld 1.7 games with
-throwaway profiles, drives them through [RIMAPI](https://github.com/IlyaChichkov/RIMAPI) and the debug actions of a
-test mod, and writes a report a tester can attach to an issue. A case passes only on fresh log events and on the
-state the games report, never because an action was accepted. Any ERROR or FATAL line in a game's log fails the run,
-unless it matches a known issue.
+throwaway profiles, drives them through the debug actions of a test mod, run through
+[RIMAPI](https://github.com/IlyaChichkov/RIMAPI), and writes a report a tester can attach to an issue. A case passes
+only on fresh log events and on the state the games report, never because an action was accepted. Any ERROR or
+FATAL line in a game's log fails the run, unless it matches a known issue.
 
 A repository that uses the harness keeps only its own cases (its *case pack*) and a small wrapper that pins the
 harness, the way a Gradle project keeps `gradlew` and `gradle-wrapper.properties`. The harness is fetched once per
@@ -20,7 +20,7 @@ self-contained file per OS, with the mods under test inside.
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
-| `pins.json` | The mods every run loads: Harmony, RIMAPI, RIMAPI Debug Actions |
+| `pins.json` | The mods every run loads: Harmony and RIMAPI |
 
 A module adds what a family of suites needs, to both the runner and the test mod. A suite without modules runs one
 game (`SuiteDefinition.SingleGame`), which is enough for a single-player mod.
@@ -112,6 +112,11 @@ A suite drives a game through the test mod's debug actions, `Live: <name>`, with
 commands; changes a player makes (press, invoke, designate, gui) run from the interface of one peer, so a missing
 sync patch changes only that peer's game.
 
+RIMAPI lists and runs the actions (`/api/v1/dev/debug-actions`). Before it runs one it makes the debug menu's own
+check: an action declares the game states it needs (`allowedGameStates`), and one that needs a map
+(`PlayingOnMap`) is refused while the world shows. A refused or failing action fails the case with RIMAPI's message,
+such as `HTTP 400 validation_error: Request validation failed: debug action is not allowed in the current game state`.
+
 `new map` generates a second player map, for mods that read the map a player looks at inside the game tick: with two
 maps the peers can look at different ones. It runs as a synchronized command and settles the first free tile next to
 the home tile, the free tile with the lowest ID: one where a base can stand, not impassable mountains, with no world
@@ -133,7 +138,8 @@ await host.RequestAsync("spawn", "spawned", new JsonObject { ["name"] = "wall b"
 synchronized: `map` names a map made by `new map`, `map_id` gives any map's unique ID, neither means the home map, and
 `world: true` shows the world. A mod that reads the viewed map (`Find.CurrentMap`) inside the game tick then reads a
 different map on each peer. So do the harness's own actions that read it, such as `designate` without `at`: a case that
-switched the view switches back, or names the map, before them. The snapshot reports each game's `view` (`map` or `world`) and `current_map`. With the
+switched the view switches back, or names the map, before them, and RIMAPI refuses the actions that need a map
+while the world shows. The snapshot reports each game's `view` (`map` or `world`) and `current_map`. With the
 multiplayer module Multiplayer reports each view change to the server as a `PlayerCount` command, which reaches both
 peers; the snapshot's `received_command_types` counts the commands a game received by type, so a case can tell that
 command from one an action sent:

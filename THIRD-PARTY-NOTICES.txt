@@ -4,9 +4,6 @@ repository adds are listed after the MIT License text.
 Harmony for RimWorld (brrainz.harmony) - https://github.com/pardeike/HarmonyRimWorld
 MIT License, Copyright (c) 2017 Andreas Pardeike
 
-RIMAPI Debug Actions (romangr.rimapi.debugactions) - https://github.com/RimWorld-mods-patches/rimapi-debug-actions
-MIT License, Copyright (c) 2026 Roman Gr
-
 RIMAPI (https://github.com/IlyaChichkov/RIMAPI, GPL-3.0) is not embedded: it is downloaded from its GitHub
 release on first run.
 

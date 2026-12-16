@@ -345,9 +345,8 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         Console.WriteLine("Finding the mods the suite needs...");
         var suiteMods = await resolver.ResolveAsync(suiteDefinition.Mods, ct);
         var extraMods = explicitMods.Where(m => suiteMods.All(r => r.PackageId != m.PackageId)
-            && m.PackageId is not (Manifest.RimApiId or Manifest.DebugActionsId or Manifest.HarmonyId)).ToList();
+            && m.PackageId is not (Manifest.RimApiId or Manifest.HarmonyId)).ToList();
         var rimApi = await resolver.ResolveAsync(new ModRequirement(Manifest.RimApiId, "RIMAPI", "pinned"), ct);
-        var debugActions = await resolver.ResolveAsync(new ModRequirement(Manifest.DebugActionsId, "RIMAPI Debug Actions", "pinned"), ct);
         var stager = new ModStager(game.ModsDir, journal, Console.Out);
         stager.SweepStaleLinks();
         // A local Harmony is used as it is: other mods in the tester's game rely on it.
@@ -372,13 +371,12 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             var folders = new Dictionary<string, (string Loaded, string Source)>();
             foreach (var mod in mods) folders[mod.PackageId.ToLowerInvariant()] = (stager.Stage(mod, "mod-" + mod.PackageId), mod.Path);
             var rimApiFolder = stager.Stage(rimApi, "rimapi");
-            stager.Stage(debugActions, "debugactions");
             stager.Stage(testMod, "testmod");
 
             string[] active =
             [
                 Manifest.HarmonyId, "ludeon.rimworld", .. dlc.Select(d => d.PackageId),
-                .. mods.Select(m => m.PackageId), rimApi.PackageId, debugActions.PackageId, testMod.PackageId
+                .. mods.Select(m => m.PackageId), rimApi.PackageId, testMod.PackageId
             ];
             for (var i = 0; i < peers.Count; i++)
             {
@@ -394,7 +392,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                 explicitMods.Any(e => FsLinks.SamePath(e.Path, m.Path)) ? "--mod folder"
                 : resolver.Downloaded(m) ? "downloaded from the Steam Workshop"
                 : Downloads.Describe(m) ?? (bundle != null && m.Path.StartsWith(bundle.Dir) ? "bundled" : "installed");
-            var loaded = mods.Concat([rimApi, debugActions]).Concat(harmony == null ? [] : [harmony]);
+            var loaded = mods.Concat([rimApi]).Concat(harmony == null ? [] : [harmony]);
             report = new Report
             {
                 Name = manifest.Name,

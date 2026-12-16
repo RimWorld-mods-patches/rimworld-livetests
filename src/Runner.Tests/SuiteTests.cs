@@ -131,7 +131,7 @@ public class SuiteTests
     [Test]
     public void TheEmbeddedManifestPinsTheHarnessMods()
     {
-        foreach (var id in new[] { Manifest.HarmonyId, Manifest.RimApiId, Manifest.DebugActionsId })
+        foreach (var id in new[] { Manifest.HarmonyId, Manifest.RimApiId })
             Assert.That(Manifest.Embedded.Find(id)?.Url, Does.StartWith("https://github.com/"), id);
         Assert.That(Manifest.Embedded.Find(Manifest.RimApiId)!.Embed, Is.False, "RIMAPI is GPL-3.0 and downloaded on first run");
     }
