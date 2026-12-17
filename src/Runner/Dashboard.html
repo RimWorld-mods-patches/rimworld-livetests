@@ -265,10 +265,12 @@
       if (r.error) parts.push(el("p", { text: "Stopped: " + r.error }));
       if (r.blocked) parts.push(el("p", { text: "Blocked: " + r.blocked }));
       const errors = r.log_errors || [];
-      const unknown = errors.filter(e => !e.known_issue), known = errors.filter(e => e.known_issue);
+      const unknown = errors.filter(e => !e.known_issue && !e.expected_in), known = errors.filter(e => e.known_issue);
+      const expected = errors.filter(e => e.expected_in);
       if (unknown.length) parts.push(el("p", { class: "k", text: `Unexpected log errors (${unknown.length}), which fail the run:` }),
         el("ul", { class: "errors" }, ...unknown.slice(0, 30).map(e => el("li", { class: "mono", text: `[${e.peer}] ${e.line}` }))));
       if (known.length) parts.push(el("p", { class: "k", text: `Known issues seen: ${[...new Set(known.map(e => e.known_issue))].join(", ")}` }));
+      if (expected.length) parts.push(el("p", { class: "k", text: `Expected errors seen, by case: ${[...new Set(expected.map(e => e.expected_in))].join(", ")}` }));
       if (r.results_dir) parts.push(el("p", {}, el("span", { class: "k", text: "Results folder" }), el("br"), el("span", { class: "mono", text: r.results_dir })));
       if (r.issue_url) parts.push(el("p", {}, el("a", { href: r.issue_url, target: "_blank", rel: "noopener", text: "Report this run on GitHub" }),
         el("br"), el("span", { class: "k", text: "then drag report.zip from the results folder into the issue" })));

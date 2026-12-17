@@ -5,7 +5,12 @@ using System.Text.RegularExpressions;
 
 namespace LiveTests.Runner;
 
-internal sealed record LogError(string Peer, string Line, KnownIssue? Known);
+/// <param name="ExpectedIn">The case that declared this error expected and logged it (<see cref="SuiteBase.ExpectError"/>).</param>
+internal sealed record LogError(string Peer, string Line, KnownIssue? Known, string? ExpectedIn = null)
+{
+    /// <summary>A known issue or an error its own case expected: it does not fail the run.</summary>
+    public bool Excused => Known != null || ExpectedIn != null;
+}
 
 internal sealed class Report
 {
@@ -33,7 +38,7 @@ internal sealed class Report
             .Select(s => (Count: Cases.Count(c => c.Status == s.Item1), Word: s.Item2))
             .Where(s => s.Count > 0).Select(s => $"{s.Count} {s.Word}"));
 
-    public bool HasUnknownErrors => LogErrors.Any(e => e.Known == null);
+    public bool HasUnknownErrors => LogErrors.Any(e => !e.Excused);
 
     public string Status =>
         Interrupted ? "INTERRUPTED"
@@ -41,12 +46,23 @@ internal sealed class Report
         : Blocked != null ? "BLOCKED"
         : "PASS";
 
+    /// <summary>
+    /// Each game's log errors, with the known issue each matches. An error a case expected (<see cref="SuiteBase.ExpectError"/>)
+    /// is excused only inside that case: from the line the case started at in that game's log to the line it ended at.
+    /// </summary>
     public void CollectLogErrors(IEnumerable<Peer> peers, IReadOnlyList<KnownIssue> known, IReadOnlyCollection<string> errorMarkers)
     {
         foreach (var peer in peers.Where(p => File.Exists(p.LogPath)))
-            foreach (var line in Acceptance.LoggedErrors(File.ReadAllText(peer.LogPath), errorMarkers))
-                LogErrors.Add(new LogError(peer.Role, line, KnownIssue.Match(known, line)));
+            foreach (var (index, line) in Acceptance.NumberedErrors(File.ReadAllText(peer.LogPath), errorMarkers))
+            {
+                var expectedIn = CaseAt(peer.Role, index) is { } owner && owner.Expects(line) ? owner.Id : null;
+                LogErrors.Add(new LogError(peer.Role, line, expectedIn == null ? KnownIssue.Match(known, line) : null, expectedIn));
+            }
     }
+
+    /// <summary>The case that was running when a game logged the line at <paramref name="index"/>, if any.</summary>
+    private CaseResult? CaseAt(string peer, int index) =>
+        Cases.FirstOrDefault(c => c.LogLines.TryGetValue(peer, out var lines) && lines.Start <= index && index < lines.End);
 
     public string Markdown() => $"# {Name} live tests: {Status}\n\n" + Body();
 
@@ -57,7 +73,7 @@ internal sealed class Report
         md.Append(CaseTable()).AppendLine();
         if (Error != null) md.AppendLine("**Stopped:** " + Error).AppendLine();
         if (Blocked != null) md.AppendLine("**Stopped, blocked:** " + Blocked).AppendLine();
-        var unknown = LogErrors.Where(e => e.Known == null).ToList();
+        var unknown = LogErrors.Where(e => !e.Excused).ToList();
         if (unknown.Count > 0)
         {
             md.AppendLine("**Unexpected log errors** (these fail the run):").AppendLine().AppendLine("```");
@@ -67,6 +83,8 @@ internal sealed class Report
         }
         foreach (var group in LogErrors.Where(e => e.Known != null).GroupBy(e => e.Known!.Id))
             md.AppendLine($"Known issue `{group.Key}` seen {group.Count()}x: {group.First().Known!.Description}");
+        foreach (var group in LogErrors.Where(e => e.ExpectedIn != null).GroupBy(e => e.ExpectedIn))
+            md.AppendLine($"Expected by case {group.Key}, seen {group.Count()}x: `{group.First().Line}`");
         md.AppendLine().Append(EnvironmentTable());
         return md.ToString();
     }
@@ -105,7 +123,7 @@ internal sealed class Report
         }).ToArray()),
         ["log_errors"] = new JsonArray(LogErrors.Select(e => (JsonNode)new JsonObject
         {
-            ["peer"] = e.Peer, ["line"] = e.Line, ["known_issue"] = e.Known?.Id
+            ["peer"] = e.Peer, ["line"] = e.Line, ["known_issue"] = e.Known?.Id, ["expected_in"] = e.ExpectedIn
         }).ToArray()),
         ["evidence"] = Evidence.DeepClone(),
     };

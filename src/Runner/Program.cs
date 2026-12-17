@@ -314,7 +314,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
     /// <summary>Prints the log errors, where the results are and how to send them, and opens them for a person.</summary>
     private string? Conclude(IReadOnlyList<LogError> logErrors, string runDir, string zip, string? issueUrl)
     {
-        foreach (var error in logErrors.Where(e => e.Known == null).Take(5))
+        foreach (var error in logErrors.Where(e => !e.Excused).Take(5))
             Console.WriteLine($"Log error [{error.Peer}]: {error.Line}");
         Console.WriteLine($"Results: {runDir}");
         if (issueUrl != null)

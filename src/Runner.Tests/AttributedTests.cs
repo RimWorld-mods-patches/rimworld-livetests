@@ -8,11 +8,43 @@ public class AttributedTests
 {
     private sealed class Probe(Peer host, Peer client) : MultiplayerSuite(host, client, CancellationToken.None)
     {
-        public override List<CaseResult> Cases => [];
+        public override List<CaseResult> Cases { get; } = [new("MAP02", "a refused map")];
 
         public override Task RunAsync() => Task.CompletedTask;
 
         public Task<JsonNode> RunAttributedAsync(Func<Task<JsonNode>> work) => AttributedAsync(work);
+
+        /// <summary>The work as case MAP02, which expects <paramref name="pattern"/>.</summary>
+        public Task RunExpectingAsync(string pattern, Func<Task<JsonNode>> work) =>
+            Step("MAP02", () => AttributedAsync(() =>
+            {
+                ExpectError(pattern);
+                return work();
+            }));
+    }
+
+    [Test]
+    public void AnErrorTheCaseExpectsDoesNotFailIt()
+    {
+        var run = Path.Combine(Path.GetTempPath(), "livetest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(run);
+        var journal = new Journal(Path.Combine(run, "journal.json"), TextWriter.Null);
+        using var host = new Peer("host", run, journal, []);
+        using var client = new Peer("client", run, journal, []);
+        try
+        {
+            var suite = new Probe(host, client);
+            Assert.DoesNotThrowAsync(() => suite.RunExpectingAsync("No map named nowhere", () =>
+            {
+                File.AppendAllText(host.LogPath, "01:00:00 ERROR No map named nowhere\n");
+                return Task.FromResult<JsonNode>(new JsonObject());
+            }));
+            Assert.That(suite.Cases[0].Status, Is.EqualTo("PASS"));
+        }
+        finally
+        {
+            Directory.Delete(run, recursive: true);
+        }
     }
 
     [Test]
