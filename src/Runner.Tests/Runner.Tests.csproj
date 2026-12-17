@@ -15,7 +15,8 @@
     <ProjectReference Include="../Runner/Runner.csproj" AdditionalProperties="LiveTestsModules=multiplayer" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The test mod builds against reference assemblies, which cannot run here; this file uses no RimWorld type. -->
+    <!-- The test mod builds against reference assemblies, which cannot run here; these files use no RimWorld type. -->
+    <Compile Include="../TestMod/DesignatorArguments.cs" Link="TestMod/DesignatorArguments.cs" />
     <Compile Include="../TestMod/EnumValues.cs" Link="TestMod/EnumValues.cs" />
     <Compile Include="../TestMod/FreeTile.cs" Link="TestMod/FreeTile.cs" />
     <Compile Include="../TestMod/StackFrames.cs" Link="TestMod/StackFrames.cs" />

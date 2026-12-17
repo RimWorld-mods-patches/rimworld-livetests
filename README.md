@@ -180,6 +180,24 @@ await Select(client, "cook");   // the host's selection is left as it was
 await Select(client);           // clears the client's selection
 ```
 
+`designate` uses a designator from one game's interface, as a player's click with it would, on the cell of the named
+thing `at` (or the first cell near the map centre it accepts). `type` names the designator. A designator built for a
+def, such as `Designator_Build` from the architect menu, takes `def`, a ThingDef or TerrainDef name; a type with no
+constructor taking a BuildableDef refuses one, and one that needs it refuses to go without. `fields` sets the
+designator's fields by name, through a setter `Set<Field>` when it has one, such as `SetStuffDef` for `stuffDef`; a
+`Designator_Build`'s stuff must be one the architect's stuff menu offers for the def. The event reports the type, the
+cell, and the def and stuff placed. A steel wall over a wood one, as a player replaces a wall:
+
+```csharp
+// spawn makes a thing of its default stuff: wood for a wall.
+await host.RequestAsync("spawn", "spawned", new JsonObject { ["name"] = "wall", ["def"] = "Wall" }, ct);
+await client.RequestAsync("designate", "designated", new JsonObject
+{
+    ["type"] = "RimWorld.Designator_Build", ["def"] = "Wall", ["fields"] = new JsonObject { ["stuffDef"] = "Steel" }, ["at"] = "wall",
+}, ct);
+// inspect: a Blueprint_Build of Wall, stuff Steel, on the wall's cell, on both peers
+```
+
 `gui` changes what only a drawn interface can: a field while a gizmo, a window or an inspect tab draws, in a real
 OnGUI event, where compat and Multiplayer watch it; inside a tab it can also press a button by its label key or
 call a method. A tab is opened for a named thing on one game, as a player opens it. Multiplayer often watches a
