@@ -209,7 +209,20 @@ await SetSetting(host, "avilmask.commonsense", "clean_gizmo", true, window: true
 The multiplayer module hosts so that the suite owns the clock: the game pauses when a player joins and on a desync, as
 Multiplayer does, but letters never pause it, so a threat letter, such as a map's ancient danger trigger, cannot stop a
 case's time. A suite that wants a pause sends one. When a map's time stops anyway, the snapshot's `last_map_pause` says
-what paused it last, with the stack.
+what paused it last, with the stack. `RunPairUntil` then fails at once rather than at its timeout. Multiplayer's timer
+goes on while a map is paused, so a map whose ticks stand still for 20 s while the host's timer runs has stopped. The
+failure names the map, its speed and pausing sessions, the host's long event and last map pause, and the client's timer
+and how far behind the host's it is. `RunPairUntil` fails on a client's desync first; the client's desync shows here only
+in a wait that polls the host alone and feeds `ClockWatch` its snapshots. When the timer stops too, the session itself
+is not updating, and the wait runs to its timeout. A map made during the wait starts paused, so it counts only once it
+has ticked:
+
+```
+FAIL: Map 0's clock stopped for 20 s while the game ran: map 0 at tick 18, speed Paused, paused true, pausing sessions
+none, while the host's timer ran on to 1304. Host: long event none, world paused true, last map pause tick 18:
+AsyncTimeComp.set_DesiredTimeSpeed <- AsyncWorldTimeComp.SetTimeEverywhere <- AsyncWorldTimeComp.ExecuteCmd <-
+TickPatch.RunCmds. Client: not desynced, timer 1316, not behind the host's
+```
 
 With the multiplayer module, `WarmJoinAsync` brings the client back mid-game as a player joining a running colony. The
 client's game leaves and quits. The host makes a fresh join point at the current tick, as Multiplayer does when a player

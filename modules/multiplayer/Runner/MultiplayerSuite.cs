@@ -56,6 +56,9 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// <summary>How long <see cref="WaitState"/> waits for a game that still runs to stop.</summary>
     protected const int PauseGraceSeconds = 10;
 
+    /// <summary>How long a map's ticks may stand still while the game runs and Multiplayer's timer goes on.</summary>
+    private const int ClockStallSeconds = 20;
+
     protected bool FixturesEqual(JsonObject a, JsonObject b) => MultiplayerAcceptance.FixturesEqual(a, b, FixtureKeys);
 
     protected Task<JsonObject[]> Both(Func<Peer, Task<JsonObject>> work) => Each(work);
@@ -209,7 +212,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             await host.RequestAsync("resume at", "speed_requested", new JsonObject { ["speed"] = speed }, ct);
         try
         {
-            return await WaitPair(condition, timeoutSeconds);
+            return await WaitPair(condition, timeoutSeconds, new ClockWatch(TimeSpan.FromSeconds(ClockStallSeconds)));
         }
         finally
         {
@@ -219,9 +222,11 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     /// <summary>
     /// Waits until both peers are playing, caught up, not desynced and agree on the fixture, and the condition holds.
-    /// A desync fails at once: see <see cref="DesyncFailureAsync"/>.
+    /// A desync fails at once: see <see cref="DesyncFailureAsync"/>. So does a map whose clock stopped, when the wait
+    /// expects the game to run and passes a <paramref name="clock"/>: see <see cref="ClockWatch"/>.
     /// </summary>
-    protected async Task<JsonObject[]> WaitPair(Func<JsonObject[], bool>? condition = null, int timeoutSeconds = 60)
+    protected async Task<JsonObject[]> WaitPair(Func<JsonObject[], bool>? condition = null, int timeoutSeconds = 60,
+        ClockWatch? clock = null)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         string? last = null;
@@ -230,6 +235,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             var pair = new[] { await host.SnapshotAsync(ct), await client.SnapshotAsync(ct) };
             if (pair.Any(v => (bool?)v["desynced"] == true))
                 throw await DesyncFailureAsync(pair);
+            if (clock?.Observe(pair[0], pair[1], DateTime.UtcNow) is { } stopped)
+                throw new CaseFailure(stopped, new JsonObject { ["host"] = pair[0].DeepClone(), ["client"] = pair[1].DeepClone() });
             try
             {
                 MultiplayerAcceptance.AssertPair(pair, FixtureKeys);
