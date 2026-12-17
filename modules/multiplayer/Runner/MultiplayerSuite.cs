@@ -41,6 +41,8 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// <summary>Multiplayer's logger writes network errors inside INFO lines.</summary>
     private static readonly string[] MultiplayerErrorMarkers = ["INFO MpServerLog Error:"];
 
+    protected override IReadOnlyCollection<string> ErrorMarkers => MultiplayerErrorMarkers;
+
     /// <summary>Snapshot fields both peers must agree on in every pair check.</summary>
     protected virtual string[] FixtureKeys => [];
 
@@ -278,10 +280,10 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     /// <summary>
     /// Runs a case's work for a suite of many mods, so its failure names the mod to look at next. When the work fails,
-    /// or either game logs an error the run does not know as an issue, the case fails with "likely culprit: &lt;mod&gt;",
-    /// the mod whose assembly holds the first frame outside the game, Harmony and the harness: of the desync's
-    /// diverging trace when the failure is a desync with traces (<see cref="DesyncTraces"/>), else of the first new
-    /// logged error's stack. Without a stack to read it says that no mod could be attributed, and why.
+    /// or either game logs an error the run does not know as an issue and the case does not expect, the case fails with
+    /// "likely culprit: &lt;mod&gt;", the mod whose assembly holds the first frame outside the game, Harmony and the
+    /// harness: of the desync's diverging trace when the failure is a desync with traces (<see cref="DesyncTraces"/>),
+    /// else of the first new logged error's stack. Without a stack to read it says that no mod could be attributed, and why.
     /// </summary>
     protected async Task<JsonNode> AttributedAsync(Func<Task<JsonNode>> work)
     {
@@ -306,7 +308,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
             foreach (var (line, key, frames) in
                      Acceptance.ErrorStacks(tails[i].ReadNewLines(), MultiplayerErrorMarkers))
                 // On the same key the report matches on.
-                if (KnownIssue.Match(known, key) == null)
+                if (KnownIssue.Match(known, key) == null && !Expected(key))
                     errors.Add((i == 0 ? host : client, line, frames));
         if (failure == null && errors.Count == 0) return result!;
 

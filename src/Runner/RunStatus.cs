@@ -140,7 +140,7 @@ internal sealed class RunStatus
             ["results_dir"] = resultsDir, ["report_zip"] = reportZip, ["issue_url"] = issueUrl,
             ["log_errors"] = new JsonArray(logErrors.Select(e => (JsonNode)new JsonObject
             {
-                ["peer"] = e.Peer, ["line"] = e.Line, ["known_issue"] = e.Known?.Id,
+                ["peer"] = e.Peer, ["line"] = e.Line, ["known_issue"] = e.Known?.Id, ["expected_in"] = e.ExpectedIn,
             }).ToArray()),
         };
         lock (gate) (result, phase, seconds, running) = (json, "done", totalSeconds, null);

@@ -85,13 +85,17 @@ internal static partial class Acceptance
     /// inside INFO lines. An exception's first stack frame is appended after " | ", so a known issue can tell apart
     /// errors whose message is generic.
     /// </summary>
-    public static IEnumerable<string> LoggedErrors(string text, IReadOnlyCollection<string> markers)
+    public static IEnumerable<string> LoggedErrors(string text, IReadOnlyCollection<string> markers) =>
+        NumberedErrors(text, markers).Select(e => e.Key);
+
+    /// <summary>As <see cref="LoggedErrors"/>, each with the index of its line in the log, counted from 0.</summary>
+    public static IEnumerable<(int Index, string Key)> NumberedErrors(string text, IReadOnlyCollection<string> markers)
     {
         var lines = Peer.Ansi().Replace(text, "").Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         for (var i = 0; i < lines.Count; i++)
         {
             if (!IsError(lines[i], markers)) continue;
-            yield return ErrorKey(lines, i);
+            yield return (i, ErrorKey(lines, i));
         }
     }
 
