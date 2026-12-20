@@ -12,6 +12,18 @@ internal sealed class CaseResult(string id, string name)
     public string? Detail { get; set; }
     public double Seconds { get; set; }
     public JsonNode? Evidence { get; set; }
+
+    /// <summary>The log errors the case declared it expects (<see cref="SuiteBase.ExpectError"/>).</summary>
+    public List<Regex> ExpectedErrors { get; } = [];
+
+    /// <summary>
+    /// The lines each game logged during the case, by role: from the line count its log had when the case started to
+    /// the count when it ended.
+    /// </summary>
+    public Dictionary<string, (int Start, int End)> LogLines { get; } = [];
+
+    /// <summary>Whether the case expects an error, matched on its known-issue key (<see cref="Acceptance.ErrorKey"/>).</summary>
+    public bool Expects(string key) => ExpectedErrors.Any(p => p.IsMatch(key));
 }
 
 /// <param name="Source">
@@ -109,6 +121,29 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
 
     protected CaseResult Case(string id) => Cases.First(c => c.Id == id);
 
+    /// <summary>
+    /// Text that marks a log line as an error even below ERROR level, for the wait on expected errors: the same as the
+    /// suite definition's <see cref="SuiteDefinition.ErrorMarkers"/>, which the report reads.
+    /// </summary>
+    protected virtual IReadOnlyCollection<string> ErrorMarkers => [];
+
+    /// <summary>How long a case that passed waits for the errors it expects to reach the logs.</summary>
+    protected virtual TimeSpan ExpectedErrorWait => TimeSpan.FromSeconds(5);
+
+    private CaseResult? running;
+
+    /// <summary>
+    /// Declares that the running case makes a game log an error, such as a refusal the case checks: a regex matched
+    /// against the error line, with the exception's first frame after " | " as a known issue is. The error does not fail
+    /// the run when any game logs it while the case runs, but still does when another case does, or the suite between
+    /// cases. A case that passes without logging it fails, so the declaration cannot outlive the error.
+    /// </summary>
+    protected void ExpectError(string pattern) =>
+        (running ?? throw new InvalidOperationException("ExpectError is called from a case's work")).ExpectedErrors.Add(new Regex(pattern));
+
+    /// <summary>Whether the running case expects this error.</summary>
+    protected bool Expected(string key) => running?.Expects(key) == true;
+
     protected async Task Step(string id, Func<Task<JsonNode>> work, params Dlc[] needs)
     {
         var result = Case(id);
@@ -118,8 +153,17 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         else Console.WriteLine($"{number} {id} {result.Name} ...");
         void End(string outcome) => Console.WriteLine(ConsoleText.Live ? outcome : $"{number} {id} {outcome}");
         RunStatus.Current.CaseStarted(result);
+        var starts = Peers.ToDictionary(p => p.Role, p => LineCount(p.LogPath));
+        // The case's lines end here: what a game logs between cases, or after the last, belongs to none.
+        void EndLines()
+        {
+            running = null;
+            foreach (var peer in Peers) result.LogLines[peer.Role] = (starts[peer.Role], LineCount(peer.LogPath));
+        }
+        running = result;
         if (await Blocked(result, needs))
         {
+            EndLines();
             RunStatus.Current.CaseEnded();
             End("BLOCKED: " + result.Detail);
             return;
@@ -128,6 +172,7 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         try
         {
             result.Evidence = await work();
+            await AwaitExpectedErrors(result, starts);
             result.Status = "PASS";
         }
         catch (CaseBlocked e)
@@ -145,11 +190,44 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         }
         finally
         {
+            EndLines();
             result.Seconds = Math.Round(watch.Elapsed.TotalSeconds, 1);
             RunStatus.Current.CaseEnded();
             End($"{(result.Status == "NOT RUN" ? "INTERRUPTED" : result.Status)} {result.Seconds}s");
         }
     }
+
+    /// <summary>
+    /// Fails a case that passed when an error it expects has not reached any game's log since the case started, after
+    /// <see cref="ExpectedErrorWait"/>: a refused request's error may be written after the request returns.
+    /// </summary>
+    private async Task AwaitExpectedErrors(CaseResult result, Dictionary<string, int> starts)
+    {
+        if (result.ExpectedErrors.Count == 0) return;
+        var deadline = DateTime.UtcNow + ExpectedErrorWait;
+        while (true)
+        {
+            var logged = Peers.SelectMany(p => Acceptance.NumberedErrors(ReadLog(p.LogPath), ErrorMarkers)
+                .Where(e => e.Index >= starts[p.Role]).Select(e => e.Key)).ToList();
+            var missing = result.ExpectedErrors.Where(p => !logged.Any(p.IsMatch)).ToList();
+            if (missing.Count == 0) return;
+            if (DateTime.UtcNow >= deadline)
+                throw new CaseFailure($"No game logged the expected {(missing.Count == 1 ? "error" : "errors")} "
+                    + string.Join(", ", missing.Select(p => $"/{p}/")) + $" in {ExpectedErrorWait.TotalSeconds:0.#} s");
+            await Task.Delay(250, ct);
+        }
+    }
+
+    // Shared read: the game still writes its log.
+    private static string ReadLog(string path)
+    {
+        if (!File.Exists(path)) return "";
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return new StreamReader(stream).ReadToEnd();
+    }
+
+    // The lines a log has so far: its line breaks, as the report splits it.
+    private static int LineCount(string path) => ReadLog(path).Count(c => c == '\n');
 
     /// <summary>Marks the case BLOCKED, without running it, when a DLC it needs is not active in every game.</summary>
     protected async Task<bool> Blocked(CaseResult result, Dlc[] needs)

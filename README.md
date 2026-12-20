@@ -94,6 +94,23 @@ Copy `wrapper/livetests-wrapper.targets` into a folder of your repo, and add nex
 - `known-issues.json` and `THIRD-PARTY-NOTICES.txt` (optional): log errors to report as known instead of failing the
   run, and notices for the mods your bundle embeds.
 
+A known issue holds for the whole run, in every case and suite. An error that one case causes on purpose, such as a
+refusal it checks, is better declared in that case. Call `ExpectError` inside the case's work, with a regex matched as
+a known issue's pattern is, against the line and the exception's first frame:
+
+```csharp
+await Step("MAP02", async () =>
+{
+    ExpectError("No map named nowhere");
+    // ... make the request the game refuses, then return the evidence
+});
+```
+
+That error doesn't fail the run when any game logs it while the case runs: from the case's start until it ends,
+after its wait for the errors it expects. The report lists it as `Expected by case MAP02, seen 1x: …`. The same error
+still fails the run when another case logs it, or when it comes before, between or after the cases. A case that passes
+but hasn't logged an error it expects within 5 seconds fails, so a declaration can't outlive its error.
+
 A mod a suite needs that the manifest does not pin is taken from the tester's Mods or Workshop folder, or from
 `--mod`. The report lists what was loaded, with versions.
 
