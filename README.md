@@ -185,8 +185,8 @@ thing `at` (or the first cell near the map centre it accepts). `type` names the 
 def, such as `Designator_Build` from the architect menu, takes `def`, a ThingDef or TerrainDef name; a type with no
 constructor taking a BuildableDef refuses one, and one that needs it refuses to go without. `fields` sets the
 designator's fields by name, through a setter `Set<Field>` when it has one, such as `SetStuffDef` for `stuffDef`; a
-`Designator_Build`'s stuff must be one the architect's stuff menu offers for the def. The event reports the type, the
-cell, and the def and stuff placed. A steel wall over a wood one, as a player replaces a wall:
+`Designator_Build`'s stuff must be a stuff the def can be made of. The event reports the type, the cell, and the
+def and stuff placed. A steel wall over a wood one, as a player replaces a wall:
 
 ```csharp
 // spawn makes a thing of its default stuff: wood for a wall.

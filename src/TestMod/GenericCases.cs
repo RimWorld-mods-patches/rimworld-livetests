@@ -428,7 +428,7 @@ public static partial class Actions
     /// designator built with one, such as Designator_Build) and optional "fields" (name to a bool, number, def name or
     /// enum member name). A field with a setter, "Set" and its capitalised name taking the field's type (such as
     /// Designator_Build.SetStuffDef for "stuffDef"), is set through it rather than written. A Designator_Build's stuff
-    /// must be one the architect's stuff menu offers for the def.
+    /// must be a stuff the def can be made of.
     /// In a multiplayer game Multiplayer syncs designations, with the designator's state written by its sync worker.
     /// </summary>
     [DebugAction(Category, "Live: designate", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -453,13 +453,14 @@ public static partial class Actions
                 var info = DesignatorArguments.Field(type, field.Name);
                 Require(info != null, $"{type.Name} has no field {field.Name}");
                 var value = ConvertValue(field.Value, info.FieldType);
+                // Checked before the setter: SetStuffDef draws the stuff's icon, which throws for a def that is no stuff.
+                if (designator is Designator_Build stuffed && field.Name == "stuffDef" && value is ThingDef stuffValue)
+                    RequireStuffFor(stuffed, stuffValue);
                 if (!info.IsStatic && DesignatorArguments.Setter(type, field.Name, info.FieldType) is { } setter) setter.Invoke(designator, [value]);
                 else info.SetValue(info.IsStatic ? null : designator, value);
             }
-        // The stuffs the architect's menu offers for the def.
         if (designator is Designator_Build { StuffDefRaw: { } stuff } build)
-            Require(build.PlacingDef is ThingDef { MadeFromStuff: true } madeFromStuff && stuff.IsStuff && stuff.stuffProps.CanMake(madeFromStuff),
-                $"{stuff.defName} is not a stuff for {build.PlacingDef.defName}");
+            RequireStuffFor(build, stuff);
         IntVec3 cell;
         if (Str(request, "at") is { } at)
         {
@@ -480,6 +481,14 @@ public static partial class Actions
             type = type.FullName, cell = cell.ToString(), def = (designator as Designator_Place)?.PlacingDef?.defName,
             stuff = (designator as Designator_Build)?.StuffDef?.defName,
         });
+    }
+
+    /// <summary>A stuff the build's def can be made of; nothing to check before the designator has a def.</summary>
+    private static void RequireStuffFor(Designator_Build build, ThingDef stuff)
+    {
+        if (build.PlacingDef == null) return;
+        Require(build.PlacingDef is ThingDef { MadeFromStuff: true } madeFromStuff && stuff.IsStuff && stuff.stuffProps.CanMake(madeFromStuff),
+            $"{stuff.defName} is not a stuff for {build.PlacingDef.defName}");
     }
 
     /// <summary>
