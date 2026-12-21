@@ -142,9 +142,9 @@ object on it. With no free tile the action fails naming each neighbour and why i
 thing, and `spawn`, `spawn pawn` and `colonist` put a thing on it with `map`; without one they use the home map. A
 starting game with `NoThreats` clears the new map's threats as it did the first, and a `Sterile` one clears the new
 map to plain soil. The event reports the map's unique ID, tile, size and terrain hash, and with `Sterile` what it
-cleared and the new map's census. Once there are two maps, `inspect` reports each map's ID, name, tile and size under `maps`,
-each named thing's map ID, and the other maps' counts, areas and designations under `other_maps` by ID; the top-level
-ones stay the home map's:
+cleared and the new map's census. Once there are two maps, `inspect` reports each map's ID, name, tile and size under
+`maps`, each named thing's map ID, and the other maps' counts, areas and designations under `other_maps` by ID; the
+top-level ones stay the home map's:
 
 ```csharp
 var made = await host.RequestAsync("new map", "map_created", new JsonObject { ["name"] = "B" }, ct, 180);
