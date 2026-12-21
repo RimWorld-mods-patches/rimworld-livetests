@@ -427,6 +427,11 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             foreach (var peer in peers)
                 if (!peer.LogContains("[LIVE] registered"))
                     throw new SetupException($"The test mod did not load in the {peer.Role} game. See {peer.LogPath}");
+            if (suiteDefinition.StartingGame.Sterile)
+                for (var i = 0; i < peers.Count; i++)
+                    if (suiteDefinition.Peers[i].StartInGame
+                        && suiteDefinition.StartingGame.Refusal(await peers[i].StartingGameAsync(TimeSpan.FromMinutes(3), ct)) is { } refusal)
+                        throw new SetupException($"{refusal} in the {peers[i].Role} game. See {peers[i].LogPath}");
 
             var suite = suiteDefinition.Create(peers, ct);
             report.Cases.AddRange(suite.Cases);

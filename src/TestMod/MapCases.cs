@@ -53,11 +53,13 @@ public static partial class Actions
         // Multiplayer's prefix there pushes the map parent's faction, already the current one with a single player faction.
         var map = MapGenerator.GenerateMap(new IntVec3(width, 1, width), settlement, DefDatabase<MapGeneratorDef>.GetNamed(generator));
         var removed = StartingGameSetup.ClearThreatsOnNewMap(map);
+        var cleared = StartingGameSetup.SterilizeNewMap(map);
         Named.maps[name] = map.uniqueID;
         Emit("map_created", new
         {
             name, id = map.uniqueID, tile = (int)map.Tile, size = new[] { map.Size.x, map.Size.z }, generator,
             terrain_hash = StartingGameSetup.TerrainHash(map), removed,
+            sterile = cleared == null ? null : new { cleared, census = StartingGameSetup.Census(map) },
         });
     }
 

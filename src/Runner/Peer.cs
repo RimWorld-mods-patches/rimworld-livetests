@@ -362,6 +362,23 @@ internal sealed partial class Peer : IDisposable
 
     public Task<JsonObject> SnapshotAsync(CancellationToken ct) => EventAsync("snapshot", "snapshot", ct);
 
+    /// <summary>
+    /// Waits until a game that starts in a colony has made its starting map and reports it (the snapshot's
+    /// <c>world</c>), and returns that snapshot. The game plays a moment before its first map is done.
+    /// </summary>
+    public async Task<JsonObject> StartingGameAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (true)
+        {
+            var snapshot = await SnapshotAsync(ct);
+            if (snapshot["world"] != null) return snapshot;
+            if (DateTime.UtcNow >= deadline)
+                throw new SetupException($"The {Role} game did not report its starting map in {timeout.TotalSeconds:0} s. See {LogPath}");
+            await Task.Delay(1000, ct);
+        }
+    }
+
     /// <summary>Invokes one of the generic actions with its request, and waits for its event.</summary>
     public Task<JsonObject> RequestAsync(string action, string phase, JsonObject request, CancellationToken ct, int timeoutSeconds = 15)
     {
