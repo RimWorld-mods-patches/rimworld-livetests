@@ -68,6 +68,13 @@ internal static class StartingGameSetup
     private static string seed;
     private static bool noThreats, sterile;
     private static bool quickTest, pushed;
+    // Set while MakeMap generates a map in a sterile game.
+    private static bool newMapSterile;
+
+    // The gen steps a sterile map keeps: the grids the others read, the colonists' start spot, and the scenario, which
+    // spawns the colonists with their pet and starting items. Every other step, a mod's too, is left out: what it would
+    // place, the sterile pass would destroy, and its terrain would become soil.
+    private static readonly HashSet<string> SterileGenSteps = ["ElevationFertility", "FindPlayerStartSpot", "ScenParts"];
 
     // The kinds a sterile map's census counts, in the order it reports them.
     internal static readonly string[] Kinds =
@@ -85,6 +92,10 @@ internal static class StartingGameSetup
         harmony.Patch(AccessTools.Method(typeof(Game), nameof(Game.InitNewGame)),
             postfix: new HarmonyMethod(typeof(StartingGameSetup), nameof(AfterInit)),
             finalizer: new HarmonyMethod(typeof(StartingGameSetup), nameof(PopSeed)));
+        harmony.Patch(AccessTools.Method(typeof(MapGenerator), nameof(MapGenerator.GenerateContentsIntoMap)),
+            prefix: new HarmonyMethod(typeof(StartingGameSetup), nameof(BeforeGenerateContents)));
+        harmony.Patch(AccessTools.Method(typeof(MapGenerator), nameof(MapGenerator.MapGeneratorPostInit)),
+            prefix: new HarmonyMethod(typeof(StartingGameSetup), nameof(BeforeGeneratorPostInit)));
         harmony.Patch(AccessTools.Method(typeof(Storyteller), nameof(Storyteller.StorytellerTick)),
             prefix: new HarmonyMethod(typeof(StartingGameSetup), nameof(StorytellerTick)));
         // On soil every cell is fertile: the plant spawner would grow the map back, and animals wander in.
@@ -141,6 +152,47 @@ internal static class StartingGameSetup
         Rand.PopState();
     }
 
+    // The starting map of a sterile start, and a map MakeMap makes in a sterile game.
+    private static bool GeneratingSterile => (quickTest && sterile) || newMapSterile;
+
+    /// <summary>
+    /// Generates a map mid-game, sterile when the game is: it runs inside the synchronized command that makes the map,
+    /// and the game's saved flag decides, so every peer generates the same.
+    /// </summary>
+    internal static Map GenerateNewMap(Func<Map> generate)
+    {
+        newMapSterile = Current.Game.GetComponent<StartingGame>() is { sterile: true };
+        try
+        {
+            return generate();
+        }
+        finally
+        {
+            newMapSterile = false;
+        }
+    }
+
+    // A sterile map is generated as soil with nothing on it, rather than generated in full and cleared: destroying a
+    // generated mountain's rock took most of a minute. Each kept step draws from its own seed, as before.
+    private static void BeforeGenerateContents(ref IEnumerable<GenStepWithParams> genStepDefs, Map map)
+    {
+        if (!GeneratingSterile) return;
+        var steps = genStepDefs.ToList();
+        var dropped = steps.Where(s => !SterileGenSteps.Contains(s.def.defName)).Select(s => s.def.defName).Distinct().ToList();
+        Log.Message("[LiveTests] Sterile map: generation leaves out " + string.Join(", ", dropped));
+        genStepDefs = steps.Where(s => SterileGenSteps.Contains(s.def.defName)).ToList();
+        using (map.pathing.DisableIncrementalScope())
+            foreach (var cell in map.AllCells)
+                map.terrainGrid.SetTerrain(cell, TerrainDefOf.Soil);
+    }
+
+    // The steps left out of the generation are left out of their post-init too.
+    private static void BeforeGeneratorPostInit(ref IEnumerable<GenStepWithParams> genStepDefs)
+    {
+        if (!GeneratingSterile) return;
+        genStepDefs = genStepDefs.Where(s => SterileGenSteps.Contains(s.def.defName)).ToList();
+    }
+
     private static bool StorytellerTick() => Current.Game?.GetComponent<StartingGame>() is not { noThreats: true };
 
     private static bool WildSpawnerTick() => Current.Game?.GetComponent<StartingGame>() is not { sterile: true };
@@ -160,6 +212,9 @@ internal static class StartingGameSetup
     private static Dictionary<string, int> Sterilize(Map map)
     {
         var cleared = Kinds.ToDictionary(k => k, _ => 0);
+        // Roofs first: each roof holder destroyed under a roof checks the cells around it for a collapse.
+        foreach (var cell in map.AllCells)
+            if (map.roofGrid.Roofed(cell)) map.roofGrid.SetRoof(cell, null);
         // Destroy refuses a def that is not destroyable, and logs an error.
         Thing.allowDestroyNonDestroyable = true;
         try
@@ -184,7 +239,6 @@ internal static class StartingGameSetup
         var terrain = map.terrainGrid;
         foreach (var cell in map.AllCells)
         {
-            if (map.roofGrid.Roofed(cell)) map.roofGrid.SetRoof(cell, null);
             if (terrain.TempTerrainAt(cell) != null) terrain.RemoveTempTerrain(cell);
             if (terrain.FoundationAt(cell) != null) terrain.RemoveFoundation(cell, false);
             if (terrain.TerrainAt(cell) != TerrainDefOf.Soil || terrain.UnderTerrainAt(cell) != null) terrain.SetTerrain(cell, TerrainDefOf.Soil);
