@@ -427,8 +427,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             foreach (var peer in peers)
                 if (!peer.LogContains("[LIVE] registered"))
                     throw new SetupException($"The test mod did not load in the {peer.Role} game. See {peer.LogPath}");
-            // A game plays before its first map is done: the first case waits for the starting map's report. The test mod
-            // reports it only for a -quicktest start, as every game that starts in a colony is today.
+            // A game plays before its first map is done: the first case waits for the starting map's report and the end of
+            // the loading after it. The test mod reports the map only for a -quicktest start, as every game that starts
+            // in a colony is today.
             for (var i = 0; i < peers.Count; i++)
                 if (suiteDefinition.Peers[i].StartInGame
                     && suiteDefinition.StartingGame.Refusal(await peers[i].StartingGameAsync(TimeSpan.FromMinutes(3), ct)) is { } refusal)

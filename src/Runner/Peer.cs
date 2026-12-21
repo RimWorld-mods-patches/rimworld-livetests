@@ -364,7 +364,10 @@ internal sealed partial class Peer : IDisposable
 
     /// <summary>
     /// Waits until a game that starts in a colony has made its starting map and reports it (the snapshot's
-    /// <c>world</c>), and returns that snapshot. The game plays a moment before its first map is done.
+    /// <c>world</c>) and no long event runs or waits (<c>loading</c>), and returns that snapshot. The game plays a moment
+    /// before its first map is done, and reports the map from inside the long event that makes it, before the events
+    /// queued behind it: Multiplayer collects the defs a joining client is checked against in one of those, so a game
+    /// hosted earlier turns its clients away.
     /// </summary>
     public async Task<JsonObject> StartingGameAsync(TimeSpan timeout, CancellationToken ct)
     {
@@ -372,9 +375,9 @@ internal sealed partial class Peer : IDisposable
         while (true)
         {
             var snapshot = await SnapshotAsync(ct);
-            if (snapshot["world"] != null) return snapshot;
+            if (snapshot["world"] != null && snapshot["loading"]?.GetValue<bool>() != true) return snapshot;
             if (DateTime.UtcNow >= deadline)
-                throw new SetupException($"The {Role} game did not report its starting map in {timeout.TotalSeconds:0} s. See {LogPath}");
+                throw new SetupException($"The {Role} game did not finish loading its starting map in {timeout.TotalSeconds:0} s. See {LogPath}");
             await Task.Delay(1000, ct);
         }
     }
