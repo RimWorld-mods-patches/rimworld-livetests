@@ -63,6 +63,9 @@ public static partial class Actions
             ["entry_scene"] = GenScene.InEntryScene,
             ["game_tick"] = Current.ProgramState != ProgramState.Playing ? -1 : Find.TickManager.TicksGame,
             ["current_map"] = Current.Game == null ? -1 : Find.CurrentMap?.uniqueID ?? -1,
+            // A long event runs or waits: the game is still loading, as it is until a -quicktest start and the events
+            // mods queue behind it (Multiplayer's startup among them) are done.
+            ["loading"] = LongEventHandler.AnyEventNowOrWaiting,
             ["view"] = ViewKind(),
             ["dlc"] = ActiveDlc(),
             ["selected"] = Selected(),

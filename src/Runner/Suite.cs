@@ -54,9 +54,9 @@ internal sealed record PeerSpec(string Role, string Username, bool StartInGame)
 }
 
 /// <summary>
-/// How the game that starts in a colony builds it. A suite starts by default from its own name as the seed with no
-/// threats; <see cref="Vanilla"/> starts vanilla's quicktest, which picks a new world, map and colonists every run and
-/// turns threats on. A game that joins gets the colony from the game it joins.
+/// How the game that starts in a colony builds it. A suite starts by default from its own name as the seed, with no
+/// threats, on a sterile map; <see cref="Vanilla"/> starts vanilla's quicktest, which picks a new world, map and colonists
+/// every run and turns threats on. A game that joins gets the colony from the game it joins.
 /// </summary>
 /// <param name="Seed">
 /// Builds the world, the starting tile, the colonists and the map from this seed, so every run with the same mod list
@@ -67,13 +67,21 @@ internal sealed record PeerSpec(string Role, string Username, bool StartInGame)
 /// hives or violent temples, and the first is cleared of hostile and dormant pawns, hives and hostile buildings before
 /// play.
 /// </param>
-internal sealed record StartingGame(string? Seed = null, bool NoThreats = false)
+/// <param name="Sterile">
+/// Clears the first map to plain soil with only the starting colonists on it: no animals or other pawns, plants, rock,
+/// ore, items, buildings, ruins or map triggers, and no roofs, fog, water or floors. No plants grow back and no animals
+/// wander in, on any map. A suite spawns what its cases need.
+/// </param>
+internal sealed record StartingGame(string? Seed = null, bool NoThreats = false, bool Sterile = false)
 {
     /// <summary>Vanilla's quicktest: a new map every run, and the storyteller's incidents.</summary>
     public static readonly StartingGame Vanilla = new();
 
-    /// <summary>The default: the same map every run for the same mod list and game version, and no incidents.</summary>
-    public static StartingGame For(string suite) => new(suite, NoThreats: true);
+    /// <summary>
+    /// The default: the same colonists every run for the same mod list and game version, on a sterile map, and no
+    /// incidents.
+    /// </summary>
+    public static StartingGame For(string suite) => new(suite, NoThreats: true, Sterile: true);
 
     /// <summary>The test mod's command-line arguments, after -quicktest.</summary>
     public string[] Arguments()
@@ -81,7 +89,28 @@ internal sealed record StartingGame(string? Seed = null, bool NoThreats = false)
         // GenCommandLine splits an argument at '=' and drops one with more than two parts.
         if (Seed != null && (Seed.Length == 0 || Seed.Contains('=') || Seed.Any(char.IsWhiteSpace)))
             throw new ArgumentException($"A starting game's seed must be a word without '=', not \"{Seed}\"");
-        return [.. Seed == null ? [] : new[] { "-livetests-seed=" + Seed }, .. NoThreats ? new[] { "-livetests-no-threats" } : []];
+        return
+        [
+            .. Seed == null ? [] : new[] { "-livetests-seed=" + Seed },
+            .. NoThreats ? new[] { "-livetests-no-threats" } : [],
+            .. Sterile ? new[] { "-livetests-sterile" } : [],
+        ];
+    }
+
+    /// <summary>
+    /// Why the game that started in a colony did not start as asked: a sterile start whose map still holds something
+    /// besides its colonists, by the counts its snapshot's <c>world.sterile.census</c> reports. Null when it did.
+    /// </summary>
+    public string? Refusal(JsonNode? snapshot)
+    {
+        if (!Sterile) return null;
+        if (snapshot?["world"]?["sterile"]?["census"] is not JsonObject census)
+            return "The game reports no sterile start: is the test mod older than the runner?";
+        var found = census.Where(k => k.Value?.GetValue<int>() is > 0).Select(k => $"{k.Value} {k.Key}").ToList();
+        if (found.Count == 0) return null;
+        var defs = snapshot["world"]?["sterile"]?["defs"] as JsonObject;
+        return "The sterile start map still holds " + string.Join(", ", found)
+            + (defs is { Count: > 0 } ? " (" + string.Join(", ", defs.Select(d => $"{d.Key} {d.Value}")) + ")" : "");
     }
 }
 

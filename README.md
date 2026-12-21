@@ -140,10 +140,11 @@ the home tile, the free tile with the lowest ID: one where a base can stand, not
 object on it. With no free tile the action fails naming each neighbour and why it is taken. `generator` names the
 `MapGeneratorDef` (by default `Base_Player`) and `size` its width (by default the home map's). The map is named like a
 thing, and `spawn`, `spawn pawn` and `colonist` put a thing on it with `map`; without one they use the home map. A
-starting game with `NoThreats` clears the new map's threats as it did the first. The event reports the map's unique ID,
-tile, size and terrain hash. Once there are two maps, `inspect` reports each map's ID, name, tile and size under `maps`,
-each named thing's map ID, and the other maps' counts, areas and designations under `other_maps` by ID; the top-level
-ones stay the home map's:
+starting game with `NoThreats` clears the new map's threats as it did the first, and a `Sterile` one clears the new
+map to plain soil. The event reports the map's unique ID, tile, size and terrain hash, and with `Sterile` what it
+cleared and the new map's census. Once there are two maps, `inspect` reports each map's ID, name, tile and size under
+`maps`, each named thing's map ID, and the other maps' counts, areas and designations under `other_maps` by ID; the
+top-level ones stay the home map's:
 
 ```csharp
 var made = await host.RequestAsync("new map", "map_created", new JsonObject { ["name"] = "B" }, ct, 180);
@@ -333,11 +334,12 @@ await SaveLoadAsync(game, new JsonObject { ["components"] = new JsonArray("MyMod
 Vanilla's quicktest, which starts the colony, picks a new world, map and colonists on every run, and its storyteller
 sends raids. A case that passes on one map can fail on the next, because no colonist can shoot or mechanoids wake up in
 a ruin. So a suite starts from `SuiteDefinition.StartingGame` instead, by default `StartingGame.For(<suite name>)`: the
-suite's name as the seed, and no threats. It applies to the game that starts in a colony; a game that joins gets that
-colony. A suite picks another start with `StartingGame` (`startingGame` in `MultiplayerSuite.Define`):
+suite's name as the seed, no threats, and a sterile map. It applies to the game that starts in a colony; a game that
+joins gets that colony. A suite picks another start with `StartingGame` (`startingGame` in `MultiplayerSuite.Define`):
 
 ```csharp
-startingGame: new StartingGame(Seed: "other-map", NoThreats: true)  // another fixed map
+startingGame: StartingGame.For("my-suite") with { Sterile = false }  // the generated map, as the seed makes it
+startingGame: new StartingGame(Seed: "other-map", NoThreats: true)   // another fixed map, not sterile
 startingGame: StartingGame.Vanilla                                   // vanilla's quicktest, threats included
 ```
 
@@ -348,10 +350,22 @@ startingGame: StartingGame.Vanilla                                   // vanilla'
   still fire one itself. The choice is saved with the game, so it holds in every game and after every load. Every map,
   the first and any generated later, is made without cave hives or violent temples. Hostile and dormant pawns, hives
   and hostile buildings are cleared from the first before the first case. A suite that tests a mod's raids or quests
-  turns it off.
+  turns it off. Without it, a sterile map still gets the storyteller's visitors, wanderers and raids.
+- `Sterile` leaves the first map as plain soil with only the starting colonists on it, before the first case. Every
+  other spawned thing goes: animals (the colony's pets too), other pawns, plants, rock, ore and chunks, items (the
+  start's food, medicine and steel too), buildings and ruins, ancient dangers and their map triggers, filth. So do
+  roofs, fog, snow, sand, pollution, deep ore, floors, bridges and water: every cell is `Soil`. The colonists keep
+  what they wear, hold and carry. While the game is sterile no plants grow back and no animals wander in, on any
+  map, and a map made with `new map` is cleared the same way. A case spawns what it needs, such as steel near the
+  colonists or a stack of medicine; a case that needs a generated map turns `Sterile` off. A sterile start that left
+  something on the map fails the run before the first case.
 
 The snapshot's `world` reports the seed, the starting tile, a hash of the first map's terrain, the starting colonists'
-names and, with `NoThreats`, what was removed.
+names, with `NoThreats` what was removed, and with `Sterile` what the pass cleared and a census of the first map, by
+kind (animals, pawns, plants, mineables, items, buildings, triggers, filth, other, and deep_ore, which counts cells),
+with up to ten defs under `defs` when anything is counted. Motes and projectiles are not counted. The census is
+counted at each snapshot, so it shows what cases spawned since. On a sterile map the terrain hash is the same for
+every seed: the seed then picks only the world, the tile and the colonists.
 
 When a case needs a colonist who can do something, it makes one with `colonist` instead of picking one from the colony.
 `violent` asks for one capable of violence, and `work` lists the work types it must be able to do. `only` makes those
