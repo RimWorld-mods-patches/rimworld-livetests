@@ -30,7 +30,7 @@ internal static class ModConfigs
         foreach (var (key, contents) in settings)
         {
             var colon = key.IndexOf(':');
-            var packageId = (colon < 0 ? key : key[..colon]).ToLowerInvariant();
+            var packageId = PackageIds.Normalize(colon < 0 ? key : key[..colon]);
             if (!folders.TryGetValue(packageId, out var folder))
                 throw new SetupException($"Settings are given for {packageId}, which the suite does not load");
             var handle = colon >= 0 ? key[(colon + 1)..] : OnlyHandle(packageId, folder.Source);

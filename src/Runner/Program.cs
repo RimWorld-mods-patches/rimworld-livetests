@@ -369,7 +369,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             harmonyFolder ??= stager.Stage(harmony!, "harmony");
             var mods = suiteMods.Concat(extraMods).ToList();
             var folders = new Dictionary<string, (string Loaded, string Source)>();
-            foreach (var mod in mods) folders[mod.PackageId.ToLowerInvariant()] = (stager.Stage(mod, "mod-" + mod.PackageId), mod.Path);
+            foreach (var mod in mods) folders[mod.PackageId] = (stager.Stage(mod, "mod-" + mod.PackageId), mod.Path);
             var rimApiFolder = stager.Stage(rimApi, "rimapi");
             stager.Stage(testMod, "testmod");
 
