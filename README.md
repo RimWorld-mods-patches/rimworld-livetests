@@ -461,8 +461,10 @@ time, set the `LIVETESTS_PORT` environment variable on your machine; `--port` st
 as one copied from your own game's Config folder; it replaces settings the suite gives that mod. The runner names the
 file as RimWorld does, after the mod's `Verse.Mod` class; a mod with several takes `<package ID>:<class>`.
 
-It finds RimWorld through Steam, or `--game`. Every change outside its work folder is journaled before it is made,
-and undone at the end of the run, on Ctrl+C or a closed window, on the next start, or by `cleanup`:
+It finds RimWorld through Steam, or `--game` with the game folder or, on macOS, the app. Since 1.7.5041 the macOS app
+holds the game's `Mods` folder; the runner creates it when it is missing, as the game does, and leaves it there. Every
+other change outside its work folder is journaled before it is made, and undone at the end of the run, on Ctrl+C or a
+closed window, on the next start, or by `cleanup`:
 
 - the game processes;
 - `zz-livetest-*` links in the Mods folder;
