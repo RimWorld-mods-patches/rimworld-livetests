@@ -424,8 +424,11 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Uses a designator on the cell of a named thing: "type", optional "fields" (name to a bool, number, def name or
-    /// enum member name).
+    /// Uses a designator on the cell of a named thing: "type", optional "def" (a ThingDef or TerrainDef name, for a
+    /// designator built with one, such as Designator_Build) and optional "fields" (name to a bool, number, def name or
+    /// enum member name). A field with a setter, "Set" and its capitalised name taking the field's type (such as
+    /// Designator_Build.SetStuffDef for "stuffDef"), is set through it rather than written. A Designator_Build's stuff
+    /// must be a stuff the def can be made of.
     /// In a multiplayer game Multiplayer syncs designations, with the designator's state written by its sync worker.
     /// </summary>
     [DebugAction(Category, "Live: designate", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -435,14 +438,29 @@ public static partial class Actions
         var request = Request();
         var type = GenTypes.GetTypeInAnyAssembly(Str(request, "type"));
         Require(type != null && typeof(Designator).IsAssignableFrom(type), $"No designator {Str(request, "type")}");
-        var designator = (Designator)Activator.CreateInstance(type, nonPublic: true);
+        BuildableDef def = null;
+        if (Str(request, "def") is { } defName)
+        {
+            // Looked up silently: GenDefDatabase.GetDef would log an error for an unknown name.
+            def = (BuildableDef)DefDatabase<ThingDef>.GetNamedSilentFail(defName) ?? DefDatabase<TerrainDef>.GetNamedSilentFail(defName);
+            Require(def != null, $"No ThingDef or TerrainDef {defName}");
+        }
+        var constructor = DesignatorArguments.Constructor(type, def != null, typeof(BuildableDef));
+        var designator = (Designator)constructor.Invoke(def == null ? [] : [def]);
         if (request.TryGetProperty("fields", out var fields))
             foreach (var field in fields.EnumerateObject())
             {
-                var info = type.GetField(field.Name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                var info = DesignatorArguments.Field(type, field.Name);
                 Require(info != null, $"{type.Name} has no field {field.Name}");
-                info.SetValue(info.IsStatic ? null : designator, ConvertValue(field.Value, info.FieldType));
+                var value = ConvertValue(field.Value, info.FieldType);
+                // Checked before the setter: SetStuffDef draws the stuff's icon, which throws for a def that is no stuff.
+                if (designator is Designator_Build stuffed && field.Name == "stuffDef" && value is ThingDef stuffValue)
+                    RequireStuffFor(stuffed, stuffValue);
+                if (!info.IsStatic && DesignatorArguments.Setter(type, field.Name, info.FieldType) is { } setter) setter.Invoke(designator, [value]);
+                else info.SetValue(info.IsStatic ? null : designator, value);
             }
+        if (designator is Designator_Build { StuffDefRaw: { } stuff } build)
+            RequireStuffFor(build, stuff);
         IntVec3 cell;
         if (Str(request, "at") is { } at)
         {
@@ -458,7 +476,19 @@ public static partial class Actions
             Require(cell.IsValid && cell != default, $"{type.Name} accepts no cell near the map centre");
         }
         designator.DesignateSingleCell(cell);
-        Emit("designated", new { type = type.FullName, cell = cell.ToString() });
+        Emit("designated", new
+        {
+            type = type.FullName, cell = cell.ToString(), def = (designator as Designator_Place)?.PlacingDef?.defName,
+            stuff = (designator as Designator_Build)?.StuffDef?.defName,
+        });
+    }
+
+    /// <summary>A stuff the build's def can be made of; nothing to check before the designator has a def.</summary>
+    private static void RequireStuffFor(Designator_Build build, ThingDef stuff)
+    {
+        if (build.PlacingDef == null) return;
+        Require(build.PlacingDef is ThingDef { MadeFromStuff: true } madeFromStuff && stuff.IsStuff && stuff.stuffProps.CanMake(madeFromStuff),
+            $"{stuff.defName} is not a stuff for {build.PlacingDef.defName}");
     }
 
     /// <summary>
