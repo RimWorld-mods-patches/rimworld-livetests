@@ -56,6 +56,17 @@ public class SuiteTests
         Assert.That(mods[2].Path, Is.EqualTo(explicitC.Path));
     }
 
+    // A suite may write a package ID as About.xml does (RIMW-142).
+    [Test]
+    public async Task MixedCasePackageIdMatchesItsModFolder()
+    {
+        var given = ModFolder.Read(Mod(Path.Combine(root, "mine"), "Mixed.CaseMod"))!;
+
+        var mods = await Resolver([given]).ResolveAsync(Needs("Mixed.CaseMod"), CancellationToken.None);
+
+        Assert.That(mods.Single().Path, Is.EqualTo(given.Path));
+    }
+
     [Test]
     public async Task InstalledCopiesForAnotherGameVersionAreSkipped()
     {

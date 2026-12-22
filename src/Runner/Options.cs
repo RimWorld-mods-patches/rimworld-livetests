@@ -90,7 +90,7 @@ internal sealed class Options
                 case "--no-open": o.NoOpen = true; break;
                 case "--verbose": o.Verbose = true; break;
                 case "-h" or "--help": o.Help = true; break;
-                case var id when o.Command == "fetch" && o.PackageId == null && !id.StartsWith('-'): o.PackageId = id; break;
+                case var id when o.Command == "fetch" && o.PackageId == null && !id.StartsWith('-'): o.PackageId = PackageIds.Normalize(id); break;
                 default: throw new SetupException("Unknown argument: " + args[i]);
             }
         }

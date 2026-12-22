@@ -20,7 +20,7 @@ internal sealed record ModFolder(string Path, string PackageId, string Name, str
             string? Field(string name) => root.Elements()
                 .FirstOrDefault(e => e.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value.Trim();
             var id = Field("packageId");
-            return id == null ? null : new ModFolder(folder, id.ToLowerInvariant(), Field("name") ?? id, Field("modVersion"));
+            return id == null ? null : new ModFolder(folder, PackageIds.Normalize(id), Field("name") ?? id, Field("modVersion"));
         }
         catch (Exception e) when (e is System.Xml.XmlException or IOException)
         {

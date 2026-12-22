@@ -35,6 +35,9 @@ internal sealed class CaseResult(string id, string name)
 /// </param>
 internal sealed record ModRequirement(string PackageId, string Name, string Source, bool AnyGameVersion = false)
 {
+    /// <summary>Normalized, as a suite may write it as About.xml does: CH4AcKO3.SearchAndRescue.</summary>
+    public string PackageId { get; } = PackageIds.Normalize(PackageId);
+
     public ulong? WorkshopId =>
         Regex.Match(Source, @"https://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/\?(?:\S*?&)?id=(\d+)") is { Success: true } m
             ? ulong.Parse(m.Groups[1].Value)

@@ -25,6 +25,7 @@ internal sealed record PinnedMod(string PackageId, string Name, string? Version,
 /// </summary>
 internal sealed class Manifest(string name, string? issues, IReadOnlyList<PinnedMod> mods)
 {
+    // Normalized package IDs (PackageIds.Normalize).
     public const string HarmonyId = "brrainz.harmony", RimApiId = "redeyedev.rimapi";
     public const string TestModId = "livetests.testmod";
 
@@ -50,7 +51,7 @@ internal sealed class Manifest(string name, string? issues, IReadOnlyList<Pinned
     private static PinnedMod ParseMod(JsonNode n)
     {
         var self = (string?)n["source"] == "self";
-        var id = ((string)n["packageId"]!).ToLowerInvariant();
+        var id = PackageIds.Normalize((string)n["packageId"]!);
         var mod = new PinnedMod(id, (string?)n["name"] ?? id, (string?)n["version"],
             (string?)n["url"], (string?)n["sha256"], self || ((bool?)n["embed"] ?? false), self,
             (string?)n["release"], (string?)n["asset"]);

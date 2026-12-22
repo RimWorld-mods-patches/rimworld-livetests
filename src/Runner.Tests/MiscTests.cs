@@ -84,7 +84,13 @@ public class MiscTests
         Assert.Throws<SetupException>(() => Options.Parse(["fetch"]));
         var fetch = Options.Parse(["fetch", "rwmt.multiplayer", "--mod", "built"]);
         Assert.That((fetch.Command, fetch.PackageId), Is.EqualTo(("fetch", "rwmt.multiplayer")));
+        Assert.That(Options.Parse(["fetch", "RWMT.Multiplayer"]).PackageId, Is.EqualTo("rwmt.multiplayer"));
     }
+
+    // RimWorld compares package IDs case-insensitively (RIMW-142).
+    [Test]
+    public void PackageIdsAreNormalizedToLowerCase() =>
+        Assert.That(PackageIds.Normalize("CH4AcKO3.SearchAndRescue"), Is.EqualTo("ch4acko3.searchandrescue"));
 
     [Test]
     public void UnknownArgumentsAreRejected() => Assert.Throws<SetupException>(() => Options.Parse(["--gmae", "x"]));
