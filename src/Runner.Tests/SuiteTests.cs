@@ -245,6 +245,9 @@ public class SuiteTests
             File.WriteAllText(path, "");
         }
         Touch("Mods", "x", name);
+        // As in the old macOS layout, where the game folder's Mods can be a link to the bundle's.
+        Touch("Game.app", "Mods", "x", name);
+        Touch("Game.app", "Data", "x", name);
         Assert.That(SteamWorkshop.FindLibrary(game.Root), Is.Null);
         Touch("Game.app", "Contents", "MacOS", "x64", name);
         Touch("Game.app", "Contents", "MacOS", name);
