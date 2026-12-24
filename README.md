@@ -474,6 +474,12 @@ Results, profiles and downloads go to a per-user folder (`~/Library/Application 
 `%LOCALAPPDATA%\rimworld-livetests`, `~/.local/share/rimworld-livetests`), shared by every runner built on this
 harness, whose lock keeps two runs from changing the same Mods folder at once.
 
+A run keeps its reports, logs and each game's profile, with its settings and saves. Only the profiles' `TextureCache`,
+the textures RimWorld converted for that run, is deleted once a suite's games have stopped, whatever the result; a game
+that restarts during a suite still has it. With `--keep-open` it stays while the games are open: `cleanup` or the next
+run stops those games and then deletes it, as after a runner that was killed while its games were open. A cache that
+cannot be deleted stays, with a warning, and does not change the result.
+
 Exit codes: 0 pass, 1 failure, 2 setup problem, 3 interrupted, 4 blocked (a case could not run on this machine, such
 as a GUI case with its game window covered).
 
