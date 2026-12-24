@@ -14,6 +14,7 @@ public sealed class LiveTestMod : Mod
     {
         Actions.Register();
         LongEventDisplayPatch.Apply();
+        ActionScanPatch.Apply();
         StartingGameSetup.Apply();
         Log.Message("[LIVE] registered");
     }

@@ -133,6 +133,8 @@ RIMAPI lists and runs the actions (`/api/v1/dev/debug-actions`). Before it runs 
 check: an action declares the game states it needs (`allowedGameStates`), and one that needs a map
 (`PlayingOnMap`) is refused while the world shows. A refused or failing action fails the case with RIMAPI's message,
 such as `HTTP 400 validation_error: Request validation failed: debug action is not allowed in the current game state`.
+RIMAPI finds the actions by scanning every loaded assembly on the game's main thread; the test mod remembers what it
+found (`ActionScanPatch`), as a scan for every request slows a Multiplayer game down for both players.
 
 `new map` generates a second player map, for mods that read the map a player looks at inside the game tick: with two
 maps the peers can look at different ones. It runs as a synchronized command and settles the first free tile next to
