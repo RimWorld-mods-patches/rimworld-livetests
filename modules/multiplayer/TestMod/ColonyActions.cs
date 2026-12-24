@@ -22,6 +22,13 @@ public static partial class Actions
     private const int StartingPawnDraws = 20;
 
     /// <summary>
+    /// Each adds its values to every colonies report: it gets the request, which has none of its keys when the suite
+    /// asks for nothing, then the "own" and the "shared" part.
+    /// </summary>
+    internal static readonly List<System.Action<System.Text.Json.JsonElement, Dictionary<string, object>, Dictionary<string, object>>>
+        ColonyFields = new();
+
+    /// <summary>
     /// Founds a colony with the name "name" from this peer, a spectator, with Multiplayer's own colony tab and page of
     /// starting pawns. It settles on the nearest free tile with the first colony's biome and no mountains. The pawns
     /// are drawn again, as a player would, until none has an addiction: Multiplayer does not fully load a sent pawn
@@ -170,36 +177,37 @@ public static partial class Actions
     /// What this peer's game holds of every colony. "own" is this player's side: the options the game was hosted with,
     /// the ID of its colony, and whether it is a spectator instead. "shared" must be equal on both peers once the game
     /// is paused: the colonies with the players in each, the maps with the colony they belong to and their ticks, and
-    /// the colonists on them.
+    /// the colonists on them. The case pack can add values to both parts through ColonyFields.
     /// </summary>
     [DebugAction(Category, "Live: colonies", allowedGameStates = AllowedGameStates.Playing)]
     public static void Colonies()
     {
         Require(MP.Client != null && MP.game != null, "No Multiplayer game is running");
-        Emit("colonies", new
+        var own = new Dictionary<string, object>
         {
-            own = new
+            ["multifaction"] = MP.GameComp.multifaction,
+            ["async_time"] = MP.GameComp.asyncTime,
+            ["colony"] = MP.RealPlayerFaction.loadID,
+            ["spectator"] = MP.RealPlayerFaction == MP.WorldComp.spectatorFaction,
+        };
+        var shared = new Dictionary<string, object>
+        {
+            ["colonies"] = PlayerColonies().Select(f => new { id = f.loadID, name = f.Name, players = PlayersOf(f) }).ToArray(),
+            ["maps"] = Find.Maps.OrderBy(m => m.uniqueID).Select(m => new
             {
-                multifaction = MP.GameComp.multifaction, async_time = MP.GameComp.asyncTime,
-                colony = MP.RealPlayerFaction.loadID, spectator = MP.RealPlayerFaction == MP.WorldComp.spectatorFaction,
-            },
-            shared = new
-            {
-                colonies = PlayerColonies().Select(f => new { id = f.loadID, name = f.Name, players = PlayersOf(f) }).ToArray(),
-                maps = Find.Maps.OrderBy(m => m.uniqueID).Select(m => new
+                id = m.uniqueID, colony = m.ParentFaction?.loadID, ticks = m.AsyncTime().mapTicks,
+            }).ToArray(),
+            ["colonists"] = Find.Maps.SelectMany(m => m.mapPawns.AllPawnsSpawned)
+                .Where(p => p.Faction?.IsPlayer == true && p.RaceProps.Humanlike)
+                .OrderBy(p => p.thingIDNumber)
+                .Select(p => new
                 {
-                    id = m.uniqueID, colony = m.ParentFaction?.loadID, ticks = m.AsyncTime().mapTicks,
+                    id = p.thingIDNumber, colony = p.Faction.loadID, map = p.Map.uniqueID, cell = p.Position.ToString(),
                 }).ToArray(),
-                colonists = Find.Maps.SelectMany(m => m.mapPawns.AllPawnsSpawned)
-                    .Where(p => p.Faction?.IsPlayer == true && p.RaceProps.Humanlike)
-                    .OrderBy(p => p.thingIDNumber)
-                    .Select(p => new
-                    {
-                        id = p.thingIDNumber, colony = p.Faction.loadID, map = p.Map.uniqueID,
-                        cell = p.Position.ToString(),
-                    }).ToArray(),
-            },
-        });
+        };
+        var request = OptionalRequest();
+        foreach (var add in ColonyFields) add(request, own, shared);
+        Emit("colonies", new { own, shared });
     }
 
     // Every player colony, without the spectators, in the order they were made.

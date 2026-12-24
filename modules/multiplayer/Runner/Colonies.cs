@@ -60,10 +60,13 @@ internal abstract partial class MultiplayerSuite
 
     /// <summary>
     /// What one game holds of the colonies: "own", this player's side, and "shared", which is equal on both peers once
-    /// the game is paused. A suite can add its own values to either.
+    /// the game is paused. A suite whose test mod adds values to either asks for them with <see cref="ColoniesRequest"/>.
     /// </summary>
-    protected virtual async Task<JsonObject> ColoniesAsync(Peer peer) =>
-        (JsonObject)(await peer.EventAsync("colonies", "colonies", ct)).DeepClone();
+    protected async Task<JsonObject> ColoniesAsync(Peer peer) =>
+        (JsonObject)(await peer.RequestAsync("colonies", "colonies", ColoniesRequest, ct)).DeepClone();
+
+    /// <summary>The request of every colonies report, for the case pack's own values; empty by default.</summary>
+    protected virtual JsonObject ColoniesRequest => new();
 
     /// <summary>
     /// Waits until the paused game's colonies are equal on both peers and the condition holds on the host's report,

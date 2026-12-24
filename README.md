@@ -292,7 +292,8 @@ game for several colonies as a spectator, and these actions of the multiplayer m
   spectator until it does this.
 - `colonies` reports, under `own`, the options the game was hosted with and this player's colony, and under `shared` the
   colonies with their players, the maps with their colony and ticks, and the colonists. `shared` must be equal on both
-  peers once the game is paused.
+  peers once the game is paused. A case pack adds its own values to either part through `ColonyFields`, as
+  `SnapshotFields` does for the snapshot, and its suite asks for them with `ColoniesRequest`.
 - `no threats` turns threats off for every colony on one peer. `NoThreats` of a starting game does it for the active
   colony only, so a suite without threats sends this to both peers before a colony is founded, or the two games
   generate different maps, and again after every load.
