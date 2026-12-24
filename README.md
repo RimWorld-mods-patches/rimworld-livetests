@@ -355,6 +355,9 @@ with `The arbiter is in the long event "GeneratingMap", its timer at 320 and the
 size, ticks and pawns, with their name, kind, faction, position and health. The game must be paused, since the reports
 are taken one after another. `long event`, for testing the harness only, queues a labelled long event on one game.
 
+The server runs the session at the pace of its slowest game, the arbiter included. The snapshot's `frame_ms` is the
+average frame time a game reports to it, so a slow run shows which game holds the others back.
+
 With the multiplayer module a desync fails the case at once, at the first desync, rather than later on a compare it
 causes: `WaitPair`, and everything that waits through it, fails as soon as a game reports one. Without an arbiter only the
 client finds a desync; with one, the server sends the arbiter's random states to both, and the host can find one too. The
