@@ -93,6 +93,19 @@ internal sealed partial class Peer : IDisposable
 
     private (GameInstall Game, string RunDir, string Username, string[] GameArgs)? launched;
 
+    /// <summary>
+    /// Says how a game that a case starts later (<see cref="PeerSpec.StartedLater"/>) will be started, for
+    /// <see cref="LaunchLater"/>.
+    /// </summary>
+    public void Prepare(GameInstall game, string runDir, string username) => launched = (game, runDir, username, []);
+
+    /// <summary>Starts a game that was only prepared, with these arguments after the runner's own.</summary>
+    public void LaunchLater(string[] gameArgs, IReadOnlyDictionary<string, string> environment)
+    {
+        var (game, runDir, username, _) = launched ?? throw new InvalidOperationException($"The {Role} game was not prepared");
+        Launch(game, runDir, username, gameArgs, environment, append: false);
+    }
+
     /// <param name="gameArgs">Arguments after the runner's own, such as -quicktest to start in a colony.</param>
     public void Launch(GameInstall game, string runDir, string username, string[] gameArgs) =>
         Launch(game, runDir, username, gameArgs, new Dictionary<string, string>(), append: false);
@@ -179,13 +192,19 @@ internal sealed partial class Peer : IDisposable
         lock (logLock) logWriter?.WriteLine(line);
     }
 
-    /// <summary>Asks the game to quit, then kills it after a grace period.</summary>
+    /// <summary>
+    /// Asks the game to quit, then kills it after a grace period. On Windows a game without a window cannot be asked, so
+    /// it is killed at once.
+    /// </summary>
     public void Stop(TimeSpan grace)
     {
         if (process == null) return;
         if (!process.HasExited)
         {
-            if (OperatingSystem.IsWindows()) process.CloseMainWindow();
+            if (OperatingSystem.IsWindows())
+            {
+                if (!process.CloseMainWindow()) grace = TimeSpan.Zero;
+            }
             else _ = Kill(process.Id, 15 /* SIGTERM */);
             if (!process.WaitForExit(grace))
             {
@@ -269,6 +288,13 @@ internal sealed partial class Peer : IDisposable
         }
     }
 
+    /// <summary>Fails when the started game did not load the test mod.</summary>
+    public void RequireTestMod()
+    {
+        if (!LogContains("[LIVE] registered"))
+            throw new SetupException($"The test mod did not load in the {Role} game. See {LogPath}");
+    }
+
     /// <summary>Invokes one exactly named test action. A POST is never retried: its outcome may be uncertain.</summary>
     public async Task InvokeAsync(string name, CancellationToken ct)
     {
@@ -286,6 +312,11 @@ internal sealed partial class Peer : IDisposable
         catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
         {
             throw new InvalidOperationException($"Discovering '{fullName}' on {Role} failed: {e.Message}");
+        }
+        // The HTTP client's own timeout, not a cancelled run: a hung game fails the case, and the run writes its report.
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"The {Role} game did not answer '{fullName}'");
         }
         var matches = discovered?["data"]?["actions"]?.AsArray()
             .Where(a => (string?)a?["name"] == fullName && (string?)a?["category"] == Category && (string?)a?["assembly"] == Assembly)
@@ -310,6 +341,10 @@ internal sealed partial class Peer : IDisposable
         catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
         {
             throw new InvalidOperationException($"'{fullName}' on {Role}: outcome uncertain, not retried: {e.Message}");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"The {Role} game did not answer '{fullName}': outcome uncertain, not retried");
         }
     }
 

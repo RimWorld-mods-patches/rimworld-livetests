@@ -416,17 +416,19 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                     ["long_events"] = "run without waiting for the loading window",
                 },
             };
+            foreach (var (key, value) in suiteDefinition.Environment) report.Environment[key] = value;
             status.SetEnvironment(report.Environment);
 
             status.SetPhase("games");
-            Console.WriteLine($"Starting {peers.Count} RimWorld {game.Version} game{(peers.Count == 1 ? "" : "s")} (muted, about 1-3 minutes)...");
-            for (var i = 0; i < peers.Count; i++)
+            var first = Enumerable.Range(0, peers.Count).Where(i => !suiteDefinition.Peers[i].StartedLater).ToList();
+            Console.WriteLine($"Starting {first.Count} RimWorld {game.Version} game{(first.Count == 1 ? "" : "s")} (muted, about 1-3 minutes)...");
+            foreach (var i in Enumerable.Range(0, peers.Count).Except(first))
+                peers[i].Prepare(game, suiteDir, suiteDefinition.Peers[i].Username);
+            foreach (var i in first)
                 peers[i].Launch(game, suiteDir, suiteDefinition.Peers[i].Username, suiteDefinition.GameArguments(suiteDefinition.Peers[i]));
-            for (var i = 0; i < peers.Count; i++)
+            foreach (var i in first)
                 await peers[i].WaitReadyAsync(playing: suiteDefinition.Peers[i].StartInGame, TimeSpan.FromMinutes(6), ct);
-            foreach (var peer in peers)
-                if (!peer.LogContains("[LIVE] registered"))
-                    throw new SetupException($"The test mod did not load in the {peer.Role} game. See {peer.LogPath}");
+            foreach (var i in first) peers[i].RequireTestMod();
             // A game plays before its first map is done: the first case waits for the starting map's report and the end of
             // the loading after it. The test mod reports the map only for a -quicktest start, as every game that starts
             // in a colony is today.
@@ -466,7 +468,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             {
                 Console.WriteLine("Stopping the games and putting your Mods folder back...");
                 var grace = TimeSpan.FromSeconds(ct.IsCancellationRequested ? 2 : 10);
-                foreach (var peer in peers) peer.Stop(grace);
+                // A game that joined later stops first, before it can log that the host left; the others in order, as ever.
+                foreach (var i in Enumerable.Range(0, peers.Count).OrderByDescending(i => suiteDefinition.Peers[i].StartedLater))
+                    peers[i].Stop(grace);
                 journal.Replay();
                 stager.RemoveEmptyParkDir();
             }

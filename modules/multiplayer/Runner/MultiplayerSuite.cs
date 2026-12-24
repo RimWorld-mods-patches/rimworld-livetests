@@ -4,7 +4,8 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// A suite that runs Multiplayer: a host in a quicktest colony and a client in the main menu, which joins. Every pair
-/// check requires both peers playing, caught up, not desynced and agreeing on the suite's fixture.
+/// check requires both peers playing, caught up, not desynced and agreeing on the suite's fixture. A suite defined with an
+/// arbiter also has <see cref="Arbiter"/>, which the checks then cover too.
 /// </summary>
 internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
     : SuiteBase([hostPeer, clientPeer], token)
@@ -17,19 +18,27 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     /// <summary>
     /// A suite that loads Multiplayer first, then <paramref name="mods"/>. <paramref name="clientConfigs"/> gives the
     /// client game mod settings the host does not have (see <see cref="PeerSpec.Configs"/>). <paramref name="startingGame"/>
-    /// builds the host's colony, by default from the suite's name with no threats; the client gets it when it joins.
+    /// builds the host's colony, by default from the suite's name with no threats; the client gets it when it joins. With
+    /// <paramref name="arbiter"/> the host runs Multiplayer's arbiter (see <see cref="Arbiter"/>).
     /// </summary>
     public static SuiteDefinition Define(string name, string description, ModRequirement[] mods,
         Func<Peer, Peer, CancellationToken, SuiteBase> create, IReadOnlyDictionary<string, string>? clientConfigs = null,
-        StartingGame? startingGame = null)
+        StartingGame? startingGame = null, bool arbiter = false)
     {
         var suite = new SuiteDefinition(name, description, [Multiplayer, .. mods.Where(m => m.PackageId != Multiplayer.PackageId)],
             [
                 new("host", "MPLiveHost", StartInGame: true),
                 new("client", "MPLiveClient", StartInGame: false) { Configs = clientConfigs ?? new Dictionary<string, string>() },
+                .. arbiter ? new[] { new PeerSpec("arbiter", "MPLiveArbiter", StartInGame: false) { StartedLater = true } } : [],
             ],
-            (peers, ct) => create(peers[0], peers[1], ct))
+            (peers, ct) =>
+            {
+                var created = create(peers[0], peers[1], ct);
+                if (arbiter) ((MultiplayerSuite)created).Arbiter = peers[2];
+                return created;
+            })
         {
+            Environment = arbiter ? ArbiterEnvironment : new Dictionary<string, string>(),
             Preflight = () => Peer.RequireFreeUdpPort(Port),
             ErrorMarkers = MultiplayerErrorMarkers,
         };
@@ -63,7 +72,14 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
 
     protected bool FixturesEqual(JsonObject a, JsonObject b) => MultiplayerAcceptance.FixturesEqual(a, b, FixtureKeys);
 
+    /// <summary>The two players' games; not the arbiter.</summary>
     protected Task<JsonObject[]> Both(Func<Peer, Task<JsonObject>> work) => Each(work);
+
+    /// <summary>
+    /// Hosts and joins with the defaults: no synced mod settings, one colony, async time. A method without parameters, so
+    /// a suite can hand it to <c>Step</c> as it is.
+    /// </summary>
+    protected Task<JsonNode> Connect() => Connect(ConfigSync.Off);
 
     /// <summary>
     /// Hosts and joins. By default the host syncs no mod settings, so each game keeps its own. With
@@ -72,6 +88,7 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     /// which joins again, as "Fix and restart" does; Decline connects anyway with the client's own. The evidence holds
     /// the join_configs event: whether the settings matched, and which mods' differed. With <paramref name="multifaction"/> the game holds several colonies, and the client joins as a
     /// spectator (see <see cref="FoundColonyAsync"/>). Without <paramref name="asyncTime"/> every map runs at one speed.
+    /// In a suite with an arbiter, the arbiter starts and plays before the client joins.
     /// </summary>
     protected async Task<JsonNode> Connect(ConfigSync configs = ConfigSync.Off, bool multifaction = false, bool asyncTime = true)
     {
@@ -79,12 +96,13 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
             new JsonObject
             {
                 ["sync_configs"] = configs != ConfigSync.Off, ["desync_traces"] = DesyncTraces, ["multifaction"] = multifaction,
-                ["async_time"] = asyncTime,
+                ["async_time"] = asyncTime, ["arbiter"] = Arbiter != null,
             }, ct);
         // Hosting is asynchronous: wait until the host plays and its server accepts connections before joining. The host
         // plays a moment before its server takes joins, longer with many mods, and Multiplayer turns an early join away.
         await Until(async () => await host.SnapshotAsync(ct) is var s && (bool?)s["connected"] == true && (bool?)s["accepting"] == true,
             60, "Host did not start");
+        if (Arbiter != null) await StartArbiterAsync();
         if (configs == ConfigSync.Off)
         {
             await client.RequestAsync("join", "join_requested", JoinRequest(), ct);
@@ -120,7 +138,7 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     /// player who changed them since the last session: the settings the client's game wrote, such as with
     /// <c>setting</c>, and <paramref name="clientConfigs"/>, keyed as <see cref="PeerSpec.Configs"/> keys them, which are
     /// written into the client's Config folder before it starts. The host must sync its settings, as after
-    /// <see cref="Connect"/> with Accept or Decline, and the client answers the mismatch window with
+    /// <see cref="Connect(ConfigSync, bool, bool)"/> with Accept or Decline, and the client answers the mismatch window with
     /// <paramref name="answer"/>: Accept takes the host's settings and restarts the client, which joins again. The
     /// evidence holds the join_configs event, with the mods whose settings differed, and the files written.
     /// </summary>
@@ -241,9 +259,11 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
                 throw await DesyncFailureAsync(pair);
             if (clock?.Observe(pair[0], pair[1], DateTime.UtcNow) is { } stopped)
                 throw new CaseFailure(stopped, new JsonObject { ["host"] = pair[0].DeepClone(), ["client"] = pair[1].DeepClone() });
+            var arbiterProblem = Arbiter == null ? null : await ArbiterProblemAsync(pair[0], deadline);
             try
             {
-                MultiplayerAcceptance.AssertPair(pair, FixtureKeys);
+                if (arbiterProblem != null) throw new CaseFailure(arbiterProblem);
+                MultiplayerAcceptance.AssertPair(pair, FixtureKeys, arbiter: Arbiter != null);
                 if (condition == null || condition(pair)) return pair;
                 last = "condition not met: " + Acceptance.Show(pair);
             }
@@ -296,7 +316,8 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     /// </summary>
     protected async Task<JsonNode> AttributedAsync(Func<Task<JsonNode>> work)
     {
-        var tails = new[] { new LogTail(host.LogPath), new LogTail(client.LogPath) };
+        var games = LoggingPeers;
+        var tails = games.Select(p => new LogTail(p.LogPath)).ToList();
         Exception? failure = null;
         JsonNode? result = null;
         try
@@ -313,12 +334,12 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
         }
         var known = KnownIssue.LoadEmbedded();
         var errors = new List<(Peer Peer, string Line, List<string> Frames)>();
-        for (var i = 0; i < 2; i++)
+        for (var i = 0; i < games.Count; i++)
             foreach (var (line, key, frames) in
                      Acceptance.ErrorStacks(tails[i].ReadNewLines(), MultiplayerErrorMarkers))
                 // On the same key the report matches on.
                 if (KnownIssue.Match(known, key) == null && !Expected(key))
-                    errors.Add((i == 0 ? host : client, line, frames));
+                    errors.Add((games[i], line, frames));
         if (failure == null && errors.Count == 0) return result!;
 
         // The work's own evidence when it passed, so a logged error does not hide what the case found.
@@ -366,6 +387,7 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     /// The game must be paused on both peers (<c>InvokeAsync("pause")</c>): the two reports are taken one after the
     /// other, so a running game is never at the same tick on both. A game still running after
     /// <see cref="PauseGraceSeconds"/>, time for a pause command to reach both peers, fails naming the peer.
+    /// In a suite with an arbiter, its state is compared with the host's too.
     /// </summary>
     /// <param name="request">The groups to report, such as <c>{"bills": ["stove"], "jobs": ["cook"]}</c>.</param>
     protected async Task<JsonObject[]> WaitState(JsonObject request, Func<JsonObject, bool>? condition = null, int timeoutSeconds = 60)
@@ -391,6 +413,8 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
                 await client.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
             };
             var differences = Acceptance.Differences(pair[0], pair[1], host.Role, client.Role);
+            if (differences.Count == 0 && Arbiter != null)
+                differences = await ArbiterDifferencesAsync("state", "state", request, pair[0], deadline);
             string last;
             if (differences.Count > 0)
                 last = "peers differ: " + string.Join("; ", differences.Take(10));
@@ -426,8 +450,11 @@ internal static class MultiplayerAcceptance
     public static bool FixturesEqual(JsonObject a, JsonObject b, IEnumerable<string> keys) =>
         keys.All(k => JsonNode.DeepEquals(a[k], b[k]));
 
-    /// <summary>Both peers playing, caught up, not desynced, and holding identical fixture state.</summary>
-    public static void AssertPair(IReadOnlyList<JsonObject> pair, IReadOnlyCollection<string> fixtureKeys)
+    /// <summary>
+    /// Both peers playing, caught up, not desynced, and holding identical fixture state. The players are always the two;
+    /// with <paramref name="arbiter"/> both must also see the arbiter playing.
+    /// </summary>
+    public static void AssertPair(IReadOnlyList<JsonObject> pair, IReadOnlyCollection<string> fixtureKeys, bool arbiter = false)
     {
         foreach (var value in pair)
             if ((bool?)value["connected"] != true || (bool?)value["desynced"] != false || (bool?)value["simulating"] != false
@@ -435,7 +462,24 @@ internal static class MultiplayerAcceptance
                 throw new CaseFailure("Peers must both be playing, caught up and not desynced: " + Acceptance.Show(pair));
         if (!JsonNode.DeepEquals(pair[0]["players"], pair[1]["players"]))
             throw new CaseFailure("Player lists differ: " + Acceptance.Show(pair));
+        if (arbiter && pair.Any(v => (bool?)v["arbiter_playing"] != true))
+            throw new CaseFailure("The arbiter must be playing: " + Acceptance.Show(pair));
         if (!FixturesEqual(pair[0], pair[1], fixtureKeys))
             throw new CaseFailure("Peer fixtures differ: " + Acceptance.Show(pair));
+    }
+
+    /// <summary>
+    /// Why the arbiter's game is not healthy, by its own snapshot and the host's; null when it plays, is caught up and
+    /// agrees on the fixture. A long event is named first: one that waits for a window freezes the arbiter, and the
+    /// server then holds everyone back.
+    /// </summary>
+    public static string? ArbiterProblem(JsonObject host, JsonObject arbiter, IReadOnlyCollection<string> fixtureKeys)
+    {
+        if (arbiter["long_event"] is { } longEvent)
+            return $"The arbiter is in the long event \"{longEvent}\", its timer at {arbiter["timer"]} and the host's at {host["timer"]}";
+        if ((bool?)arbiter["connected"] != true || (bool?)arbiter["desynced"] != false || (bool?)arbiter["simulating"] != false)
+            return "The arbiter must be playing, caught up and not desynced: " + arbiter.ToJsonString();
+        return FixturesEqual(host, arbiter, fixtureKeys) ? null
+            : "The arbiter's fixtures differ from the host's: " + Acceptance.Show([host, arbiter]);
     }
 }
