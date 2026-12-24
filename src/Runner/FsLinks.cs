@@ -66,6 +66,25 @@ internal static class FsLinks
         else File.Delete(link);
     }
 
+    /// <summary>
+    /// Deletes a real folder with everything in it. Links inside it are removed and never followed. They go first,
+    /// because .NET's recursive delete fails on Windows over a junction inside the folder: it asks the system to unmount
+    /// the junction as a volume, which an ordinary junction is not, and leaves the folders above it.
+    /// </summary>
+    public static void DeleteFolder(string folder)
+    {
+        if (IsLink(folder)) throw new IOException("Not a real folder: " + folder);
+        RemoveDirectoryLinksIn(folder);
+        Directory.Delete(folder, recursive: true);
+    }
+
+    private static void RemoveDirectoryLinksIn(string folder)
+    {
+        foreach (var directory in Directory.GetDirectories(folder))
+            if (IsLink(directory)) RemoveLink(directory);
+            else RemoveDirectoryLinksIn(directory);
+    }
+
     // Junction targets read back as \??\C:\...
     private static string StripDevicePrefix(string path) => path.StartsWith(@"\??\") ? path[4..] : path;
 }

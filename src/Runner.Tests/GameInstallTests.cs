@@ -23,10 +23,7 @@ public class GameInstallTests
     [TearDown]
     public void TearDown()
     {
-        // Remove links first so a recursive delete can never follow them.
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).Where(FsLinks.IsLink).ToList())
-            FsLinks.RemoveLink(dir);
-        Directory.Delete(root, recursive: true);
+        FsLinks.DeleteFolder(root);
     }
 
     private static string Touch(string text, params string[] parts)

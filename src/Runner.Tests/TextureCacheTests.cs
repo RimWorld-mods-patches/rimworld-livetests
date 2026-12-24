@@ -28,10 +28,7 @@ public class TextureCacheTests
     public void TearDown()
     {
         log.Dispose();
-        // Links first, so that a recursive delete can never follow them.
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).Where(FsLinks.IsLink).ToList())
-            FsLinks.RemoveLink(dir);
-        Directory.Delete(root, recursive: true);
+        FsLinks.DeleteFolder(root);
     }
 
     private Journal NewJournal() => new(Path.Combine(root, "state", "journal.json"), log);
@@ -86,12 +83,26 @@ public class TextureCacheTests
     {
         var profile = Path.Combine(RunDir, "profiles", "host");
         WriteCache(profile);
+        FsLinks.CreateDirectoryLink(Path.Combine(CacheOf(profile), "link"), Outside);
         FsLinks.CreateDirectoryLink(Path.Combine(CacheOf(profile), "a mod", "link"), Outside);
+        var gone = Path.Combine(root, "gone");
+        Directory.CreateDirectory(gone);
+        FsLinks.CreateDirectoryLink(Path.Combine(CacheOf(profile), "a mod", "link to nothing"), gone);
+        Directory.Delete(gone);
+        // A deletion that enters the links would remove this one.
+        var outsideLink = Path.Combine(Outside, "link");
+        FsLinks.CreateDirectoryLink(outsideLink, RunDir);
+        // Links to files need elevation on Windows.
+        if (!OperatingSystem.IsWindows())
+            File.CreateSymbolicLink(Path.Combine(CacheOf(profile), "a mod", "link.txt"), Payload);
 
         TextureCache.Delete(profile, log);
 
+        // The warning first: it says why a cache is still there.
+        Assert.That(log.ToString(), Is.Empty);
         Assert.That(Directory.Exists(CacheOf(profile)), Is.False);
         Assert.That(File.ReadAllText(Payload), Is.EqualTo("keep me"));
+        Assert.That(FsLinks.IsLink(outsideLink));
     }
 
     [Test]

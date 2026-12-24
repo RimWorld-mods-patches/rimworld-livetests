@@ -27,8 +27,7 @@ internal static class TextureCache
                     return;
                 }
             if (FsLinks.IsLink(cache)) FsLinks.RemoveLink(cache);
-            // Removes links inside the folder without following them.
-            else if (Directory.Exists(cache)) Directory.Delete(cache, recursive: true);
+            else if (Directory.Exists(cache)) FsLinks.DeleteFolder(cache);
         }
         catch (Exception e)
         {
