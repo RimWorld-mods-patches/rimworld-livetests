@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace LiveTests.Runner;
 
 internal sealed class Options
@@ -33,6 +35,11 @@ internal sealed class Options
                                  redirected; links are only printed)
           --port <n>             serve a live dashboard of the run at http://127.0.0.1:<n>/ (localhost on
                                  Windows) while it runs (default: the LIVETESTS_PORT environment variable, if set)
+          --dashboard-host <address>
+                                 serve that dashboard at this IPv4 address of this computer instead, such as its VPN
+                                 address, so that another device can watch the run (default: the LIVETESTS_HOST
+                                 environment variable, if set). The page has no password: whoever reaches the address
+                                 can read the run's status and log
           --verbose              show stack traces for unexpected errors
 
         Build commands:
@@ -55,6 +62,8 @@ internal sealed class Options
     public string? Out { get; private set; }
     public string? PackageId { get; private set; }
     public int? Port { get; private set; }
+    /// <summary>The address given with --dashboard-host.</summary>
+    public IPAddress? Host { get; private set; }
     public bool KeepOpen { get; private set; }
     public bool NoOpen { get; private set; }
     public bool Verbose { get; private set; }
@@ -86,6 +95,7 @@ internal sealed class Options
                 case "--work-dir": o.WorkDir = Value(); break;
                 case "--out": o.Out = Value(); break;
                 case "--port": o.Port = CheckedPort(Value(), "--port"); break;
+                case "--dashboard-host": o.Host = CheckedHost(Value(), "--dashboard-host"); break;
                 case "--keep-open": o.KeepOpen = true; break;
                 case "--no-open": o.NoOpen = true; break;
                 case "--verbose": o.Verbose = true; break;
@@ -112,6 +122,25 @@ internal sealed class Options
     /// </summary>
     public int? DashboardPort(string? variable) =>
         Port ?? (string.IsNullOrWhiteSpace(variable) ? null : CheckedPort(variable.Trim(), PortVariable));
+
+    /// <summary>The environment variable that gives the dashboard's address when --dashboard-host does not.</summary>
+    public const string HostVariable = "LIVETESTS_HOST";
+
+    /// <summary>
+    /// The address the dashboard listens on: --dashboard-host, else <paramref name="variable"/>, the value of
+    /// LIVETESTS_HOST. Null keeps it on this machine only.
+    /// </summary>
+    public IPAddress? DashboardHost(string? variable) =>
+        Host ?? (string.IsNullOrWhiteSpace(variable) ? null : CheckedHost(variable.Trim(), HostVariable));
+
+    // One computer's IPv4 address, written in full: .NET also reads 10.1 as 10.0.0.1. Not a name, which could stand for
+    // another address than the one meant, and not 0.x.x.x, a multicast or the broadcast address.
+    private static IPAddress CheckedHost(string value, string source) =>
+        IPAddress.TryParse(value, out var address) && address.ToString() == value
+            && address.GetAddressBytes() is { Length: 4 } bytes && bytes[0] is > 0 and < 224
+            ? address
+            : throw new SetupException($"{source} needs one IPv4 address of this computer, such as 10.0.0.3, not {value}. "
+                + "Without it the dashboard stays on this machine only.");
 
     private static int CheckedPort(string value, string source) =>
         int.TryParse(value, out var port) && port is > 0 and < 65536 ? port

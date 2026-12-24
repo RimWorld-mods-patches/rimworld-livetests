@@ -431,7 +431,7 @@ To update, change `LiveTestsHarnessCommit` and `LiveTestsHarnessVersion`, and co
 
 ```
 <executable> [--suite <name>[,<name>...]|all] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]...
-             [--client-config <mod>=<file>]... [--keep-open] [--port <n>]
+             [--client-config <mod>=<file>]... [--keep-open] [--port <n>] [--dashboard-host <address>]
 <executable> cleanup
 ```
 
@@ -456,6 +456,15 @@ link at the end; an agent that drives a run shows the page if it wants to. `/api
 JSON. The server stops with the runner, and an open page keeps the last state it got; it reloads when a new run serves
 the same port, so a page left open follows run after run. To keep it at one address without passing `--port` each
 time, set the `LIVETESTS_PORT` environment variable on your machine; `--port` still wins.
+
+`--dashboard-host <address>` serves the dashboard at another address of this computer instead, so that another device
+can watch the run, for example over a VPN: `--port 7373 --dashboard-host 10.0.0.3` serves `http://10.0.0.3:7373/`, and
+nothing at `127.0.0.1`. The `LIVETESTS_HOST` environment variable does the same on every run with a port; the option
+wins. **The page has no password: whoever reaches the address can read the run's status and log.** It takes one IPv4
+address, not a name, an IPv6 address or `0.0.0.0`. When the computer does not have the address, for example because the
+VPN is off, the runner prints a warning and the run goes on without the dashboard. On Windows, an address other than
+`localhost` may need administrator rights, or this once as administrator:
+`netsh http add urlacl url=http://10.0.0.3:7373/ user=%USERNAME%`.
 
 `--client-config <mod>=<file>` starts the client game of a suite with a settings file for a mod, by package ID, such
 as one copied from your own game's Config folder; it replaces settings the suite gives that mod. The runner names the
