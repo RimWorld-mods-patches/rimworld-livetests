@@ -51,14 +51,17 @@ public static partial class Actions
     /// Changes a field while a gizmo, window or inspect tab draws: "target" is "gizmo" (a named "thing", and the
     /// "gizmo" type or the "label_key" of its button), "window" (the "window" type, open on this peer) or "tab" (the
     /// "tab" type, opened for a named "thing" as a player opens it; "draw" names a method the tab calls while it draws,
-    /// as "Type:Method", when compat or Multiplayer watches that rather than the tab's FillTab). "on" is the field's
-    /// owner: "thing", "comp:Type", "window" or "tab"; "field" a dotted path; "value" a bool, number, def name or string.
+    /// as "Type:Method", when compat or Multiplayer watches that rather than the tab's FillTab). A gizmo or tab can be a
+    /// named world object's instead, such as a caravan's: "world_object" in place of "thing". This peer then shows it on
+    /// the world. "on" is the field's owner: "thing", "world_object", "comp:Type" (a comp of the thing or world object),
+    /// "window" or "tab"; by default the window, thing or world object. A world object's request may also give a "thing",
+    /// such as a caravan's pawn, for "on": "thing". "field" a dotted path; "value" a bool, number, def name or string.
     /// Inside a tab, instead of a field: "button" presses the button labelled with the translation of that key, and
     /// "invoke" calls a method ("Type:Method", on the tab when it is the tab's, otherwise static) with "args", names of
     /// things (the only arguments it takes). With "draw", any call of that method counts, even one for another thing. For example {"target": "tab", "thing": "cook", "tab": "RimWorld.ITab_Pawn_Health",
     /// "draw": "RimWorld.HealthCardUtility:DrawOverviewTab", "on": "thing", "field": "playerSettings.medCare", "value": "NoMeds"}.
     /// </summary>
-    [DebugAction(Category, "Live: gui", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    [DebugAction(Category, "Live: gui", allowedGameStates = AllowedGameStates.Playing)]
     public static void Gui()
     {
         RequireInterface("Change from the interface, like a player");
@@ -66,6 +69,7 @@ public static partial class Actions
         var request = Request();
         // What can be checked before the tab draws fails the action itself, with its reason.
         if (Str(request, "target") == "tab") TabOf(request);
+        else if (Str(request, "target") != "window") ClickableTargetOf(request);
         if (Str(request, "button") is { } key)
             Require(key.CanTranslate(), $"No translation has the button key {key}");
         Require(settingWindow == null, "A settings window request is still pending");
@@ -95,17 +99,15 @@ public static partial class Actions
     public static void GuiStatus() =>
         Emit("gui_status", new { queued = GuiRequests.Count, pending = pendingChange?.Target, events = guiEvents, error = lastGuiError });
 
-    // The named thing and the tab type a tab request opens.
-    private static (Thing Thing, Type Tab) TabOf(JsonElement request)
+    // The named thing or world object and the tab type a tab request opens.
+    private static (string Name, ISelectable Target, Type Tab) TabOf(JsonElement request)
     {
-        var name = Str(request, "thing");
-        var thing = NamedThing(name);
-        Require(thing is { Spawned: true }, $"{name} is not spawned");
+        var (name, target) = ClickableTargetOf(request);
         var type = GenTypes.GetTypeInAnyAssembly(Str(request, "tab") ?? "");
         Require(type != null && typeof(InspectTabBase).IsAssignableFrom(type), $"No inspect tab type {Str(request, "tab")}");
-        var tabs = thing.GetInspectTabs()?.ToList() ?? new List<InspectTabBase>();
+        var tabs = target.GetInspectTabs()?.ToList() ?? new List<InspectTabBase>();
         Require(tabs.Any(type.IsInstanceOfType), $"{name} has no {type.Name}; its tabs are: {string.Join(", ", tabs.Select(t => t.GetType().Name))}");
-        return (thing, type);
+        return (name, target, type);
     }
 
     private static void DrainGui()
@@ -149,14 +151,13 @@ public static partial class Actions
         MethodBase drawMethod;
         if (tab)
         {
-            var (thing, type) = TabOf(request);
-            // Selected and opened, as a player's clicks on the thing and on the tab do.
-            Find.Selector.ClearSelection();
-            Find.Selector.Select(thing, playSound: false, forceDesignatorDeselect: false);
-            var opened = InspectPaneUtility.OpenTab(type);
-            Require(opened != null, $"The inspect pane did not open {type.Name} for {Str(request, "thing")}");
+            var (name, target, type) = TabOf(request);
+            // Selected and opened, as a player's clicks on the thing or world object and on the tab do.
+            SelectAlone(target);
+            var opened = OpenTab(target, type);
+            Require(opened != null, $"The inspect pane did not open {type.Name} for {name}");
             change.Drawn = opened;
-            change.Target = $"{type.Name} of {Str(request, "thing")}";
+            change.Target = $"{type.Name} of {name}";
             if (Str(request, "draw") is { } draw)
             {
                 drawMethod = AccessTools.Method(draw);
@@ -186,21 +187,22 @@ public static partial class Actions
         }
         else
         {
-            var thing = NamedThing(Str(request, "thing"));
-            Require(thing is { Spawned: true }, $"{Str(request, "thing")} is not spawned");
-            var gizmo = FindGizmo(thing, Str(request, "gizmo"), Str(request, "label_key"));
+            var (name, target) = ClickableTargetOf(request);
+            var gizmo = FindGizmo(target, Str(request, "gizmo"), Str(request, "label_key"));
             change.Drawn = gizmo;
-            change.Target = $"{gizmo.GetType().Name} of {Str(request, "thing")}";
+            change.Target = $"{gizmo.GetType().Name} of {name}";
             drawMethod = AccessTools.Method(gizmo.GetType(), nameof(Gizmo.GizmoOnGUI),
                 [typeof(Vector2), typeof(float), typeof(GizmoRenderParms)]);
         }
         change.Owner = Str(request, "on") switch
         {
             "tab" => change.Drawn,
-            "window" or "thing" or null => change.Drawn is Window ? change.Drawn : NamedThing(Str(request, "thing")),
-            var on when on.StartsWith("comp:") => (NamedThing(Str(request, "thing")) as ThingWithComps)?.AllComps
-                .FirstOrDefault(c => c.GetType().FullName == on.Substring(5))
-                ?? throw new InvalidOperationException($"{Str(request, "thing")} has no {on.Substring(5)}"),
+            "window" or "thing" or null when change.Drawn is Window => change.Drawn,
+            "window" or "thing" => NamedThing(Str(request, "thing")),
+            "world_object" => NamedWorldObject(Str(request, "world_object") ?? throw new InvalidOperationException("Name the \"world_object\" to change")),
+            null => TargetOf(request).Target,
+            var on when on.StartsWith("comp:") => CompOf(TargetOf(request).Target, on.Substring(5))
+                ?? throw new InvalidOperationException($"{TargetOf(request).Name} has no {on.Substring(5)}"),
             var on => throw new InvalidOperationException("Unknown owner " + on),
         };
         PatchDraw(drawMethod);
@@ -215,6 +217,8 @@ public static partial class Actions
 
     private static void PatchDraw(MethodBase method)
     {
+        // Harmony patches a method only where it is declared, and a plain button draws with the one it inherits from Command.
+        method = method.GetDeclaredMember();
         if (GuiPatched.Add(method))
             GuiHarmony.Patch(method, prefix: new HarmonyMethod(typeof(Actions), nameof(GuiPrefix)),
                 postfix: new HarmonyMethod(typeof(Actions), nameof(GuiPostfix)) { priority = Priority.First });
@@ -318,24 +322,23 @@ public static partial class Actions
 
     private static string Show(object value) => value is Def def ? def.defName : value?.ToString();
 
-    /// <summary>A gizmo of the thing, by type name, or a button by the translation of its label key.</summary>
-    private static Gizmo FindGizmo(Thing thing, string type, string labelKey)
+    /// <summary>A gizmo of the thing or world object, by type name, or a button by the translation of its label key.</summary>
+    private static Gizmo FindGizmo(ISelectable target, string type, string labelKey)
     {
         // Selected, as when a player clicks it: some mods act on the selection rather than on the thing.
-        Find.Selector.ClearSelection();
-        Find.Selector.Select(thing, playSound: false, forceDesignatorDeselect: false);
-        var gizmos = thing.GetGizmos().ToList();
+        SelectAlone(target);
+        var gizmos = target.GetGizmos().ToList();
         if (type != null)
         {
             var byType = gizmos.FirstOrDefault(g => g.GetType().FullName == type);
-            Require(byType != null, $"{thing.def.defName} has no {type}; it has: {string.Join(", ", gizmos.Select(g => g.GetType().Name))}");
+            Require(byType != null, $"{DefName(target)} has no {type}; it has: {string.Join(", ", gizmos.Select(g => g.GetType().Name))}");
             return byType;
         }
         var label = labelKey.Translate().ToString();
         // A label with an argument, such as a percentage, matches on its text before the argument.
         var argument = label.IndexOf("{0}", StringComparison.Ordinal);
         var command = gizmos.OfType<Command>().FirstOrDefault(c => argument < 0 ? c.Label == label : c.Label.StartsWith(label.Substring(0, argument)));
-        Require(command != null, $"{thing.def.defName} has no button labelled \"{label}\"; it has: "
+        Require(command != null, $"{DefName(target)} has no button labelled \"{label}\"; it has: "
             + string.Join(", ", gizmos.OfType<Command>().Select(c => c.Label)));
         return command;
     }
