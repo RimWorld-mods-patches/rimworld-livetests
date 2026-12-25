@@ -462,9 +462,14 @@ can watch the run, for example over a VPN: `--port 7373 --dashboard-host 10.0.0.
 nothing at `127.0.0.1`. The `LIVETESTS_HOST` environment variable does the same on every run with a port; the option
 wins. **The page has no password: whoever reaches the address can read the run's status and log.** It takes one IPv4
 address, not a name, an IPv6 address or `0.0.0.0`. When the computer does not have the address, for example because the
-VPN is off, the runner prints a warning and the run goes on without the dashboard. On Windows, an address other than
-`localhost` may need administrator rights, or this once as administrator:
-`netsh http add urlacl url=http://10.0.0.3:7373/ user=%USERNAME%`.
+VPN is off, the runner prints a warning and the run goes on without the dashboard.
+
+On Windows a network address needs two more things, each once, in a window opened as administrator:
+
+- Your user must be allowed to listen on it. Without that the runner stops and prints the command with your user name in
+  it: `netsh http add urlacl url=http://10.0.0.3:7373/ user="<computer>\<user>"`.
+- The firewall must let other devices reach the port. Windows blocks them by default and does not ask:
+  `netsh advfirewall firewall add rule name="Live tests dashboard" dir=in action=allow protocol=TCP localip=10.0.0.3 localport=7373`.
 
 `--client-config <mod>=<file>` starts the client game of a suite with a settings file for a mod, by package ID, such
 as one copied from your own game's Config folder; it replaces settings the suite gives that mod. The runner names the

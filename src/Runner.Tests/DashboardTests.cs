@@ -236,12 +236,8 @@ public class DashboardTests
             using var http = new HttpClient();
             Assert.That((await http.GetAsync(dashboard.Url)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-            // Windows' HTTP service may open the port on every address; there it must only not answer.
-            if (!OperatingSystem.IsWindows())
-            {
-                using var elsewhere = new TcpClient();
-                Assert.That(async () => await elsewhere.ConnectAsync(IPAddress.Loopback, port), Throws.InstanceOf<SocketException>());
-            }
+            using var elsewhere = new TcpClient();
+            Assert.That(async () => await elsewhere.ConnectAsync(IPAddress.Loopback, port), Throws.InstanceOf<SocketException>());
             using var loopback = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/api/status");
             Assert.That(await IsServedAsync(http, loopback), Is.False);
 
@@ -249,20 +245,24 @@ public class DashboardTests
             {
                 using var foreign = new HttpRequestMessage(HttpMethod.Get, dashboard.Url + "api/status");
                 foreign.Headers.Host = $"{host}:{port}";
-                if (OperatingSystem.IsWindows())
-                {
-                    Assert.That(await IsServedAsync(http, foreign), Is.False, host);
-                    continue;
-                }
-                // .NET's own listener refuses the name itself, before the dashboard's check.
+                // .NET's own listener refuses the name itself, before the dashboard's check; Windows' leaves it to the check.
                 using var answer = await http.SendAsync(foreign);
-                Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), host);
+                Assert.That(answer.StatusCode,
+                    Is.EqualTo(OperatingSystem.IsWindows() ? HttpStatusCode.Forbidden : HttpStatusCode.NotFound), host);
             }
         }
         finally
         {
             await dashboard.DisposeAsync();
         }
+    }
+
+    [Test]
+    public void TheCommandThatAllowsAnAddressNamesTheUserInsteadOfAShellsVariable()
+    {
+        var text = Dashboard.AllowAddress("http://10.0.0.3:7373/", @"PC\Some One");
+        Assert.That(text, Does.EndWith("netsh http add urlacl url=http://10.0.0.3:7373/ user=\"PC\\Some One\""));
+        Assert.That(text, Does.Not.Contain("%").And.Not.Contain("$"));
     }
 
     [Test]

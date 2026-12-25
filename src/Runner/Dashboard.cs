@@ -97,14 +97,22 @@ internal sealed class Dashboard : IAsyncDisposable
         {
             listener.Close();
             throw new SetupException(address == null
-                ? $"Could not serve the dashboard on port {port}: {e.Message}. Choose another --port."
-                : $"Could not serve the dashboard at {url}: {e.Message}. Choose another --port"
-                    + (OperatingSystem.IsWindows()
-                        ? $", or allow the address: run as administrator, or once: netsh http add urlacl url={url} user=%USERNAME%"
-                        : "."));
+                ? $"Could not serve the dashboard on port {port}: {e.Message.TrimEnd('.')}. Choose another --port."
+                : $"Could not serve the dashboard at {url}: {e.Message.TrimEnd('.')}. "
+                    + (OperatingSystem.IsWindows() && e.ErrorCode == AccessDenied
+                        ? AllowAddress(url, $@"{Environment.UserDomainName}\{Environment.UserName}")
+                        : "Choose another --port."));
         }
         return new Dashboard(listener, status, host, url);
     }
+
+    // Windows' ERROR_ACCESS_DENIED: the address is not allowed for this user; another port would not be either.
+    private const int AccessDenied = 5;
+
+    // Names the user, as cmd and PowerShell write the variable for it differently, and an administrator's window may be
+    // another user's.
+    internal static string AllowAddress(string url, string user) =>
+        $"Allow the address once, in a window opened as administrator: netsh http add urlacl url={url} user=\"{user}\"";
 
     private async Task LoopAsync()
     {
