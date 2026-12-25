@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, name world object, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, the arbiter, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -133,6 +133,8 @@ RIMAPI lists and runs the actions (`/api/v1/dev/debug-actions`). Before it runs 
 check: an action declares the game states it needs (`allowedGameStates`), and one that needs a map
 (`PlayingOnMap`) is refused while the world shows. A refused or failing action fails the case with RIMAPI's message,
 such as `HTTP 400 validation_error: Request validation failed: debug action is not allowed in the current game state`.
+RIMAPI finds the actions by scanning every loaded assembly on the game's main thread; the test mod remembers what it
+found (`ActionScanPatch`), as a scan for every request slows a Multiplayer game down for both players.
 
 `new map` generates a second player map, for mods that read the map a player looks at inside the game tick: with two
 maps the peers can look at different ones. It runs as a synchronized command and settles the first free tile next to
@@ -157,7 +159,8 @@ synchronized: `map` names a map made by `new map`, `map_id` gives any map's uniq
 `world: true` shows the world. A mod that reads the viewed map (`Find.CurrentMap`) inside the game tick then reads a
 different map on each peer. So do the harness's own actions that read it, such as `designate` without `at`: a case that
 switched the view switches back, or names the map, before them, and RIMAPI refuses the actions that need a map
-while the world shows. The snapshot reports each game's `view` (`map` or `world`) and `current_map`. With the
+while the world shows. `press`, `gui` and `state` run in either view, but a thing's button or tab still needs a
+map in view. The snapshot reports each game's `view` (`map` or `world`) and `current_map`. With the
 multiplayer module Multiplayer reports each view change to the server as a `PlayerCount` command, which reaches both
 peers; the snapshot's `received_command_types` counts the commands a game received by type, so a case can tell that
 command from one an action sent:
@@ -209,6 +212,30 @@ on it being the named thing's. Both game windows must be visible, or the case is
 await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",
     new JsonObject { ["on"] = "thing", ["field"] = "playerSettings.medCare", ["value"] = "NoMeds" },
     draw: "RimWorld.HealthCardUtility:DrawOverviewTab");
+```
+
+`caravan` forms a caravan of named pawns at once, as a synchronized command: they leave their map, and the caravan stands
+on its tile, without supplies. The pawns must be on one map and belong to the player who asks, whose faction owns the
+caravan. `name world object` names an object the case or a mod made: the one of `def` added last on the peer that asks,
+only on the tile of the named world object `at` when given. Both name world objects like things, and the names survive a
+join point. `press` and `gui` take a `world_object` in place of a `thing`, and its world-object comps as they take a
+thing's. The peer then shows the world and selects the object, as a player's click does, and stays there: switch back
+with `view` before an action that needs a map.
+
+`inspect` reports every named world object under `world_objects`, and `state` those a case asks for: whether it
+`exists`, its def, tile and faction, a caravan's pawns by name, and what it saves. The name holds the object's ID, so an
+object a mod made on one peer only shows as `world_objects.site.exists: host false, client true`. Named pawns are still
+found in a caravan: `inspect` reports them on map -1, held by the caravan. A mod's button on a caravan that makes a site:
+
+```csharp
+await client.RequestAsync("caravan", "caravan_formed",
+    new JsonObject { ["name"] = "caravan", ["pawns"] = new JsonArray("walker", "cook") }, ct);
+await client.RequestAsync("press", "pressed",
+    new JsonObject { ["world_object"] = "caravan", ["label_key"] = "MyMod_MakeSite" }, ct);
+await WaitPair();  // name the site once the command has run
+await client.RequestAsync("name world object", "world_object_named",
+    new JsonObject { ["name"] = "site", ["def"] = "MyMod_Site", ["at"] = "caravan" }, ct);
+await WaitState(new JsonObject { ["world_objects"] = new JsonArray("caravan", "site") });  // equal on both peers
 ```
 
 `right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and
@@ -388,8 +415,8 @@ await RunPairUntil(p => p.All(v => (int?)v["game_tick"] >= start + 2500));
 `snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
 asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
 designations, current jobs (def, load ID, targets, and the queued targets and counts that hold a bill job's
-ingredients), and map, game or world components by full type name, saved through `Scribe`. With the multiplayer module,
-`WaitState` compares the groups on both peers and fails with the entries that differ, such as `bills.stove[0].suspended:
+ingredients), named world objects, and map, game or world components by full type name, saved through `Scribe`. With the
+multiplayer module, `WaitState` compares the groups on both peers and fails with the entries that differ, such as `bills.stove[0].suspended:
 host false, client true`. The groups are only comparable while the game is paused: the two reports are taken one after
 the other, so a running game is at a different tick on each peer. If the world or a map still runs on either peer 10
 seconds in, `WaitState` fails naming the peer. After a case suspends the bill of a stove from the client:
@@ -552,6 +579,12 @@ closed window, on the next start, or by `cleanup`:
 Results, profiles and downloads go to a per-user folder (`~/Library/Application Support/rimworld-livetests`,
 `%LOCALAPPDATA%\rimworld-livetests`, `~/.local/share/rimworld-livetests`), shared by every runner built on this
 harness, whose lock keeps two runs from changing the same Mods folder at once.
+
+A run keeps its reports, logs and each game's profile, with its settings and saves. Only the profiles' `TextureCache`,
+the textures RimWorld converted for that run, is deleted once a suite's games have stopped, whatever the result; a game
+that restarts during a suite still has it. With `--keep-open` it stays while the games are open: `cleanup` or the next
+run stops those games and then deletes it, as after a runner that was killed while its games were open. A cache that
+cannot be deleted stays, with a warning, and does not change the result.
 
 Exit codes: 0 pass, 1 failure, 2 setup problem, 3 interrupted, 4 blocked (a case could not run on this machine, such
 as a GUI case with its game window covered).

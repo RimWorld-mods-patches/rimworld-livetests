@@ -178,7 +178,7 @@ internal sealed partial class Peer : IDisposable
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
         }
-        processEntry = new JournalEntry(EntryKind.Process, game.Executable, Pid: process.Id,
+        processEntry = new JournalEntry(EntryKind.Process, game.Executable, Target: Profile, Pid: process.Id,
             StartTicks: Processes.StartTicks(process));
         journal.Add(processEntry);
     }
@@ -194,7 +194,7 @@ internal sealed partial class Peer : IDisposable
 
     /// <summary>
     /// Asks the game to quit, then kills it after a grace period. On Windows a game without a window cannot be asked, so
-    /// it is killed at once.
+    /// it is killed at once. Its profile stays as it is, for a restart.
     /// </summary>
     public void Stop(TimeSpan grace)
     {

@@ -19,10 +19,7 @@ public class CleanupTests
     [TearDown]
     public void TearDown()
     {
-        // Remove links first so a recursive delete can never follow them.
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).Where(FsLinks.IsLink).ToList())
-            FsLinks.RemoveLink(dir);
-        Directory.Delete(root, recursive: true);
+        FsLinks.DeleteFolder(root);
     }
 
     private string MakeMod(string parent, string folder, string packageId)
@@ -44,6 +41,7 @@ public class CleanupTests
         var link = Path.Combine(Mods, "link");
         FsLinks.CreateDirectoryLink(link, source);
         Assert.That(FsLinks.IsLink(link));
+        Assert.Throws<IOException>(() => FsLinks.DeleteFolder(link));
 
         Assert.That(FsLinks.RemoveLinkIfTarget(link, source), Is.True);
 

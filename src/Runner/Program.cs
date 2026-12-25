@@ -467,11 +467,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
             else
             {
                 Console.WriteLine("Stopping the games and putting your Mods folder back...");
-                var grace = TimeSpan.FromSeconds(ct.IsCancellationRequested ? 2 : 10);
                 // A game that joined later stops first, before it can log that the host left; the others in order, as ever.
-                foreach (var i in Enumerable.Range(0, peers.Count).OrderByDescending(i => suiteDefinition.Peers[i].StartedLater))
-                    peers[i].Stop(grace);
-                journal.Replay();
+                var order = Enumerable.Range(0, peers.Count).OrderByDescending(i => suiteDefinition.Peers[i].StartedLater);
+                StopGames([.. order.Select(i => peers[i])], journal, TimeSpan.FromSeconds(ct.IsCancellationRequested ? 2 : 10));
                 stager.RemoveEmptyParkDir();
             }
             foreach (var peer in peers) peer.Dispose();
@@ -481,6 +479,17 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         Console.WriteLine("Checking the game logs for errors...");
         report.CollectLogErrors(peers, KnownIssue.LoadEmbedded(), suiteDefinition.ErrorMarkers);
         return new SuiteRun(report, report.Write(peers), peers);
+    }
+
+    /// <summary>
+    /// Stops a suite's games for good, undoes what the journal holds, and deletes the games' texture caches. A game that
+    /// restarts during the suite goes through <see cref="Peer.Stop"/> alone and finds its cache again.
+    /// </summary>
+    internal static void StopGames(IReadOnlyList<Peer> peers, Journal journal, TimeSpan grace)
+    {
+        foreach (var peer in peers) peer.Stop(grace);
+        journal.Replay();
+        foreach (var peer in peers) TextureCache.Delete(peer.Profile, Console.Out);
     }
 
     /// <summary>The settings a game starts with: its suite's, then the files of --client-config for the client.</summary>

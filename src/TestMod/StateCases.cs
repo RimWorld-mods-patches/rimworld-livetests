@@ -22,6 +22,8 @@ public static partial class Actions
     /// "designations", named things: the designations on them and on their cell;
     /// "jobs", named pawns: their current job's def, load ID and targets, and the things it queues with their counts,
     /// such as a bill job's ingredients;
+    /// "world_objects", named world objects: whether they exist, their def, tile, faction, a caravan's pawns, and what they
+    /// save;
     /// "components", full type names: the map, game and world components of that type, saved through
     /// Scribe. A name no loaded type has, or a type with no component, fails the action with the name;
     /// "defs", a list of {"def": def type, such as "RecipeDef", "name": def name, "fields": dotted paths}: the fields'
@@ -30,10 +32,10 @@ public static partial class Actions
     /// A name that is neither fails the action with the name.
     /// For example {"bills": ["stove"], "jobs": ["cook"], "components": ["RimWorld.MapComponent_X"]}.
     /// </summary>
-    [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.Playing)]
     public static void State() => Emit("state", StateOf(Request()));
 
-    private static readonly string[] BuiltInGroups = { "areas", "work", "bills", "designations", "jobs", "components", "defs" };
+    private static readonly string[] BuiltInGroups = { "areas", "work", "bills", "designations", "jobs", "world_objects", "components", "defs" };
 
     /// <summary>
     /// A case pack's state groups, by the name a request gives them: each takes the request's value under that name
@@ -67,6 +69,8 @@ public static partial class Actions
             state["designations"] = Names(designations).ToDictionary(n => n, n => (object)DesignationsOf(n));
         if (request.TryGetProperty("jobs", out var jobs))
             state["jobs"] = Names(jobs).ToDictionary(n => n, n => CurrentJob(n));
+        if (request.TryGetProperty("world_objects", out var worldObjects))
+            state["world_objects"] = Names(worldObjects).ToDictionary(n => n, WorldObjectState);
         if (request.TryGetProperty("components", out var components))
             state["components"] = Names(components).ToDictionary(n => n, n => (object)Components(n));
         if (request.TryGetProperty("defs", out var defs))

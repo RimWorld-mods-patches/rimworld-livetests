@@ -38,6 +38,8 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeColonist));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(FinishResearch));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeMap));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeCaravan));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(NameWorldObject));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameColonyMap));
         RequireSynchronized = message => Require(MP.ExecutingCmds, message);
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
