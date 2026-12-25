@@ -33,7 +33,9 @@ public static partial class Actions
     /// For example {"bills": ["stove"], "jobs": ["cook"], "components": ["RimWorld.MapComponent_X"]}.
     /// </summary>
     [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.Playing)]
-    public static void State() => Emit("state", StateOf(Request()));
+    public static void State() => ReportState(Request());
+
+    private static void ReportState(JsonElement request) => Emit("state", StateOf(request));
 
     private static readonly string[] BuiltInGroups = { "areas", "work", "bills", "designations", "jobs", "world_objects", "components", "defs" };
 

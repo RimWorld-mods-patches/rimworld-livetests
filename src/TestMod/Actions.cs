@@ -15,6 +15,7 @@ public sealed class LiveTestMod : Mod
         Actions.Register();
         LongEventDisplayPatch.Apply();
         ActionScanPatch.Apply();
+        MainMenuEvent.Apply();
         StartingGameSetup.Apply();
         Log.Message("[LIVE] registered");
     }
@@ -55,6 +56,8 @@ public static partial class Actions
         Log.Message("[LIVE] " + JsonSerializer.Serialize(new { phase, peer = Environment.GetEnvironmentVariable("LIVETEST_ROLE"), data }));
 
     internal static void EmitStartingGame(object world) => Emit("starting_game", world);
+
+    internal static void ReportMainMenu() => Emit("main_menu", new { });
 
     [DebugAction(Category, "Live: snapshot", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Snapshot()
