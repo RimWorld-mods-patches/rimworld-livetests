@@ -296,7 +296,7 @@ game for several colonies as a spectator, and these actions of the multiplayer m
   `SnapshotFields` does for the snapshot, and its suite asks for them with `ColoniesRequest`.
 - `no threats` turns threats off for every colony on one peer. `NoThreats` of a starting game does it for the active
   colony only, so a suite without threats sends this to both peers before a colony is founded, or the two games
-  generate different maps, and again after every load.
+  generate different maps, and again after every load. `found colony` is refused when the client's game lacks it.
 - `map speed` runs one `map` at a `speed`: `Paused`, `Normal`, `Fast`, `Superfast` or `Ultrafast`. Without a `map` it is
   the first colony's. It is refused in a game without async time, where Multiplayer ignores a map's own speed.
 

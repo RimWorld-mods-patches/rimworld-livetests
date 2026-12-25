@@ -34,7 +34,8 @@ public static partial class Actions
     /// are drawn again, as a player would, until none has an addiction: Multiplayer does not fully load a sent pawn
     /// with one, and both games log errors. Optional "work" lists work types, each of which one of the pawns must be
     /// able to do. Each peer then generates the map in a long event of its own, in full even in a sterile game, and
-    /// this peer takes the colony. For example {"name": "Colony B", "work": ["Hauling"]}.
+    /// this peer takes the colony. In a game started without threats it is refused until "no threats" has run on this
+    /// peer. For example {"name": "Colony B", "work": ["Hauling"]}.
     /// </summary>
     [DebugAction(Category, "Live: found colony", allowedGameStates = AllowedGameStates.Playing)]
     public static void FoundColony()
@@ -42,6 +43,7 @@ public static partial class Actions
         RequireInterface("Found a colony from the interface, like a player");
         RequireMultifaction();
         Require(MP.RealPlayerFaction == MP.WorldComp.spectatorFaction, "This player has a colony already");
+        RequireThreatsOff();
         var request = Request();
         var works = WorkTypes(request);
         var tile = ColonyTile();
@@ -71,6 +73,16 @@ public static partial class Actions
             var needed = string.Join(", ", works.Select(w => w.defName).DefaultIfEmpty("the required work"));
             Require(draw < StartingPawnDraws, $"No starting pawns without an addiction who can do {needed} after {draw} draws");
         }
+    }
+
+    // The two games would otherwise generate different maps, which a suite only sees later on: see NoThreats. This peer
+    // can only check its own game.
+    private static void RequireThreatsOff()
+    {
+        if (Current.Game.GetComponent<StartingGame>() is not { noThreats: true }) return;
+        foreach (var data in MP.WorldComp.factionData.Values)
+            Require(StartingGame.ThreatsAreOff(data.storyteller.difficulty), "The game was started without threats, but a colony "
+                + "or the spectators still have them: call NoThreatsAsync before founding a colony, and again after every load");
     }
 
     private static List<WorkTypeDef> WorkTypes(System.Text.Json.JsonElement request)
