@@ -393,7 +393,10 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
             };
             var differences = Acceptance.Differences(pair[0], pair[1], host.Role, client.Role);
             string last;
-            if (differences.Count > 0)
+            // A game that is leaving or loading has no state, and two of them are not equal.
+            if (pair.Any(p => (int?)p["tick"] == -1))
+                last = "a game had no state to report";
+            else if (differences.Count > 0)
                 last = "peers differ: " + string.Join("; ", differences.Take(10));
             else if (condition == null || condition(pair[0]))
                 return pair;

@@ -22,7 +22,7 @@ public static partial class Actions
     /// Ns.Type.Ns.Type.Method_Patch1 (…)") or of a Multiplayer desync trace ("Ns.Type.Void Method()"). For example
     /// {"frames": ["at Verse.Thing.Tick ()", "at MyMod.Comp.CompTick ()"]}.
     /// </summary>
-    [DebugAction(Category, "Live: attribute", allowedGameStates = AllowedGameStates.Playing)]
+    [DebugAction(Category, "Live: attribute", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Attribute()
     {
         var frames = Request().GetProperty("frames").EnumerateArray().Select(f => f.GetString() ?? "").ToList();

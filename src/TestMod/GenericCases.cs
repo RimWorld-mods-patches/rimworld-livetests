@@ -503,7 +503,8 @@ public static partial class Actions
     /// objects, with whether they exist, their tile and a caravan's pawns. Equal output on both peers means equal state.
     /// A pawn in a caravan is on no map (-1), and its holder is the caravan. Counts, areas and designations are
     /// the home map's; with more maps, "maps" lists each one's ID, name, tile and size, and "other_maps" holds the other
-    /// maps' counts, areas and designations by ID.
+    /// maps' counts, areas and designations by ID. Without a game to read, such as while the game leaves or loads one,
+    /// "tick" is -1 and there is nothing in it.
     /// </summary>
     [DebugAction(Category, "Live: inspect", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Inspect()
@@ -513,9 +514,10 @@ public static partial class Actions
         var request = File.Exists(Environment.GetEnvironmentVariable("LIVETEST_REQUEST") ?? "") ? Request() : default;
         var counted = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("count", out var defs)
             ? defs.EnumerateArray().Select(d => d.GetString()).ToArray() : Array.Empty<string>();
-        var home = Current.Game != null && Find.Maps.Count > 0 ? MapContents(Find.Maps.First(), counted) : MapContents(null, counted);
+        var ready = GameReady;
+        var home = ready && Find.Maps.Count > 0 ? MapContents(Find.Maps.First(), counted) : MapContents(null, counted);
         object maps = null, otherMaps = null;
-        if (Current.Game != null && Find.Maps.Count > 0)
+        if (ready && Find.Maps.Count > 0)
         {
             if (request.ValueKind == JsonValueKind.Object && request.TryGetProperty("windows", out var types))
                 foreach (var type in types.EnumerateArray().Select(t => t.GetString()))
@@ -534,9 +536,9 @@ public static partial class Actions
                 });
             }
         }
-        var worldObjects = Current.Game == null || Find.World == null ? new Dictionary<string, object>()
+        var worldObjects = !ready || Find.World == null ? new Dictionary<string, object>()
             : Named.worldObjects.OrderBy(p => p.Key).ToDictionary(p => p.Key, p => WorldObjectReport(p.Value));
-        if (Current.Game != null)
+        if (ready)
             foreach (var (name, id) in Named.ids.OrderBy(p => p.Key))
             {
                 var thing = ById(id);
@@ -549,8 +551,8 @@ public static partial class Actions
                         ? $"{pawn.story.hairDef?.defName} {pawn.story.HairColor} {pawn.style?.beardDef?.defName}" : null,
                 };
             }
-        var tick = Current.Game == null ? -1 : Find.TickManager.TicksGame;
-        var colonists = Current.Game == null || Find.Maps.Count == 0 ? null : Find.Maps.First().mapPawns.FreeColonistsSpawned
+        var tick = ready ? Find.TickManager.TicksGame : -1;
+        var colonists = !ready || Find.Maps.Count == 0 ? null : Find.Maps.First().mapPawns.FreeColonistsSpawned
             .OrderBy(p => p.thingIDNumber)
             .Select(p => $"{p.LabelShort}: {p.CurJobDef?.defName ?? "none"}{(p.Drafted ? " drafted" : "")}{(p.WorkTypeIsDisabled(WorkTypeDefOf.Construction) ? " cannot-construct" : "")}")
             .ToArray();

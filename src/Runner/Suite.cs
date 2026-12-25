@@ -299,6 +299,9 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         var loaded = await peer.RequestAsync("save load", "loaded",
             new JsonObject { ["state"] = state?.DeepClone() ?? new JsonObject() }, ct, timeoutSeconds);
         await peer.WaitReadyAsync(playing: true, TimeSpan.FromSeconds(timeoutSeconds), ct);
+        // The game counts as playing a moment before the load is over, and has no state to report until then.
+        await Until(async () => (int?)(await peer.SnapshotAsync(ct))["game_tick"] != -1, timeoutSeconds,
+            $"The {peer.Role} game loaded its save, but has no state to report");
         Acceptance.AssertLoadedUnchanged(loaded);
         return loaded;
     }
