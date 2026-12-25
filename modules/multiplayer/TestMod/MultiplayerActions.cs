@@ -40,6 +40,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeMap));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeCaravan));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameWorldObject));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(NameColonyMap));
         RequireSynchronized = message => Require(MP.ExecutingCmds, message);
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
         SetSpeed = SendSpeed;
@@ -154,29 +155,39 @@ public static partial class Actions
     /// <summary>
     /// Hosts the colony on port 30512. With {"sync_configs": true} the server sends the host's mod settings to a
     /// joining client, which then has to match them; by default it sends none. With {"desync_traces": true} the games
-    /// record desync traces, with their stacks; the client's join must ask for them too. The game pauses when a player
-    /// joins and on a desync; letters never pause it, so a suite that wants a pause sends one.
+    /// record desync traces, with their stacks; the client's join must ask for them too. With {"multifaction": true} the
+    /// game holds several colonies: a joining client is a spectator until it founds or takes one. {"async_time": false}
+    /// runs every map at one speed; by default each has its own. The game pauses when a player joins and on a desync;
+    /// letters never pause it, so a suite that wants a pause sends one.
     /// </summary>
     [DebugAction(Category, "Live: host", allowedGameStates = AllowedGameStates.Playing)]
     public static void Host()
     {
         var request = OptionalRequest();
         Require(MP.Client == null, "Already connected; refusing a second host request");
-        var traces = request.ValueKind == System.Text.Json.JsonValueKind.Object && Flag(request, "desync_traces");
+        var isObject = request.ValueKind == System.Text.Json.JsonValueKind.Object;
+        var traces = isObject && Flag(request, "desync_traces");
         Require(Find.Maps.Count == 1, "Host requires a loaded one-map test colony");
         var settings = new ServerSettings
         {
             gameName = "Multiplayer API live tests", direct = true,
             directAddress = "127.0.0.1:30512", lan = false, steam = false,
-            syncConfigs = request.ValueKind == System.Text.Json.JsonValueKind.Object && Flag(request, "sync_configs"), debugMode = true, devModeScope = DevModeScope.Everyone,
+            syncConfigs = isObject && Flag(request, "sync_configs"), debugMode = true, devModeScope = DevModeScope.Everyone,
             // The suites set the speed themselves: a threat letter, such as a map's ancient danger trigger, must not pause
             // a case's clock behind its back.
             desyncTraces = traces, pauseOnJoin = true, pauseOnDesync = true, pauseOnLetter = PauseOnLetter.Never,
-            autosaveInterval = 0, autoJoinPoint = AutoJoinPointFlags.Autosave, asyncTime = true
+            autosaveInterval = 0, autoJoinPoint = AutoJoinPointFlags.Autosave,
+            multifaction = isObject && Flag(request, "multifaction"),
+            // On unless the request turns it off.
+            asyncTime = !(isObject && request.TryGetProperty("async_time", out var wanted) && wanted.ValueKind == System.Text.Json.JsonValueKind.False)
         };
         if (traces) TraceDesyncs();
         Require(HostWindow.HostProgrammatically(settings), "Host startup was rejected");
-        Emit("host_requested", new { port = 30512, sync_configs = settings.syncConfigs, desync_traces = traces });
+        Emit("host_requested", new
+        {
+            port = 30512, sync_configs = settings.syncConfigs, desync_traces = traces, multifaction = settings.multifaction,
+            async_time = settings.asyncTime,
+        });
     }
 
     /// <summary>

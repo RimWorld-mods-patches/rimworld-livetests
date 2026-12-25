@@ -17,7 +17,7 @@ self-contained file per OS, with the mods under test inside.
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
 | `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, name world object, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
-| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, config sync, session state, save/reload, rejoin and warm join through join points |
+| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
 | `pins.json` | The mods every run loads: Harmony and RIMAPI |
@@ -300,6 +300,48 @@ await Until(async () => (string?)(await host.RequestAsync("state", "state",
     new JsonObject { ["jobs"] = new JsonArray("butcher") }, ct))["jobs"]?["butcher"]?["def"] == "DoBill",
     60, "The butcher never started the bill");
 await WarmJoinAsync();                  // only the client's cache starts empty, at the current tick
+```
+
+A game can hold several colonies, Multiplayer's multifaction, each with its own map, pawns and player. The host's
+options are `multifaction` and `async_time`, which `Connect` passes on. Without them a game is hosted for one colony,
+and with async time: each map then has its own speed, and without it every map runs at one speed. The client joins a
+game for several colonies as a spectator, and these actions of the multiplayer module go on from there:
+
+- `found colony` founds a colony with a `name` through Multiplayer's own colony tab and page of starting pawns, on the
+  nearest free tile with the first colony's biome and no mountains. `work` lists work types, each of which one of the
+  pawns must be able to do. The map is generated in full, even in a `Sterile` game.
+- `close opening text` closes the scenario's text, which the founder is shown.
+- `name colony map` gives the home map of the asking player's colony a `name`, which `view`, `spawn` and the other
+  actions with a `map` then take.
+- `take colony` takes over the colony with a `name`, as the tab's Join button does. A client that joins again is a
+  spectator until it does this.
+- `colonies` reports, under `own`, the options the game was hosted with and this player's colony, and under `shared` the
+  colonies with their players, the maps with their colony and ticks, and the colonists. `shared` must be equal on both
+  peers once the game is paused. A case pack adds its own values to either part through `ColonyFields`, as
+  `SnapshotFields` does for the snapshot, and its suite asks for them with `ColoniesRequest`.
+- `no threats` turns threats off for every colony on one peer. `NoThreats` of a starting game does it for the active
+  colony only, so a suite without threats sends this to both peers before a colony is founded, or the two games
+  generate different maps, and again after every load. `found colony` is refused when the client's game lacks it.
+- `map speed` runs one `map` at a `speed`: `Paused`, `Normal`, `Fast`, `Superfast` or `Ultrafast`. Without a `map` it is
+  the first colony's. It is refused in a game without async time, where Multiplayer ignores a map's own speed.
+
+`FoundColonyAsync` founds a colony, waits until both games have it, closes the text and names the map.
+`TakeColonyAsync`, `ColoniesAsync`, `NoThreatsAsync` and `MapSpeedAsync` send the other actions, and
+`WaitColoniesAsync` waits until the paused games report the same colonies:
+
+```csharp
+await Connect(multifaction: true);                       // asyncTime: false gives every map one speed
+await host.InvokeAsync("pause", ct);
+await NoThreatsAsync();
+await FoundColonyAsync("Colony B", "B", "Hauling");      // the client's; one of its pawns can haul
+await MapSpeedAsync(host, null, "Normal");               // colony A's map
+await MapSpeedAsync(client, "B", "Superfast");           // colony B's runs faster
+await host.InvokeAsync("pause", ct);                     // both maps
+await WaitColoniesAsync();                               // shared.maps: the ticks differ by map, not by peer
+
+await WarmJoinAsync();                                   // the client comes back as a spectator
+await NoThreatsAsync();
+await TakeColonyAsync(client, "Colony B");
 ```
 
 After a failed case, `ResyncClientAsync` brings the client back the same way, from whatever state the case left it in:
