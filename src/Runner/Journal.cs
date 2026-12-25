@@ -6,7 +6,10 @@ namespace LiveTests.Runner;
 internal enum EntryKind { Process, Link, Park, FileBackup }
 
 /// <param name="Path">Process: executable. Link: the link. Park: where the folder was moved to. FileBackup: the copy.</param>
-/// <param name="Target">Link: what it points at. Park: the folder's original location. FileBackup: the file copied.</param>
+/// <param name="Target">
+/// Process: the game's profile, or null in an entry of an older runner. Link: what it points at. Park: the folder's
+/// original location. FileBackup: the file copied.
+/// </param>
 internal sealed record JournalEntry(EntryKind Kind, string Path, string? Target = null, int Pid = 0, long StartTicks = 0);
 
 /// <summary>
@@ -56,7 +59,11 @@ internal sealed class Journal(string file, TextWriter log)
         switch (entry.Kind)
         {
             case EntryKind.Process:
-                Processes.KillIfSame(entry.Pid, entry.StartTicks);
+                // Thrown, so that the entry stays for the next replay and the open game keeps its cache.
+                if (!Processes.KillIfSame(entry.Pid, entry.StartTicks))
+                    throw new IOException($"process {entry.Pid} is still running");
+                // The run that started this game left it open or was killed, so it did not delete the cache itself.
+                if (entry.Target != null) TextureCache.Delete(entry.Target, log);
                 break;
             case EntryKind.Link:
                 if (!FsLinks.RemoveLinkIfTarget(entry.Path, entry.Target!))
@@ -130,17 +137,19 @@ internal static class Processes
 {
     public static long StartTicks(Process p) => p.StartTime.ToUniversalTime().Ticks;
 
-    /// <summary>Kills the process only if the PID still belongs to the one that was recorded.</summary>
-    public static void KillIfSame(int pid, long startTicks)
+    /// <summary>
+    /// Kills the process only if the PID still belongs to the one that was recorded. Returns whether that process is gone.
+    /// </summary>
+    public static bool KillIfSame(int pid, long startTicks)
     {
         Process p;
         try { p = Process.GetProcessById(pid); }
-        catch (ArgumentException) { return; }
+        catch (ArgumentException) { return true; }
         using (p)
         {
-            if (p.HasExited || Math.Abs(StartTicks(p) - startTicks) > TimeSpan.TicksPerSecond) return;
+            if (p.HasExited || Math.Abs(StartTicks(p) - startTicks) > TimeSpan.TicksPerSecond) return true;
             p.Kill(entireProcessTree: true);
-            p.WaitForExit(10_000);
+            return p.WaitForExit(10_000);
         }
     }
 }
