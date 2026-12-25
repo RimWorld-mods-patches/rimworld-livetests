@@ -260,6 +260,17 @@ AsyncTimeComp.set_DesiredTimeSpeed <- AsyncWorldTimeComp.SetTimeEverywhere <- As
 TickPatch.RunCmds. Client: not desynced, timer 1316, not behind the host's
 ```
 
+A faster game takes bigger steps. In a Multiplayer game one step is 1 tick at Normal, 3 at Fast, 6 at Superfast (12 on
+a map where nothing happens, with async time) and 15 at Ultrafast, and a pause comes only between two steps. So:
+
+- A case that must stop at a certain tick gets there at Normal. The pause still comes a few ticks later, so the case
+  checks where it stopped.
+- Wait for a tick at or past the wanted one, never for exactly that one: a frame can run several ticks, even at Normal.
+- No result may depend on where a fast wait happens to stop. Something that happens every 15 ticks, for example, looks
+  the same at every stop of a game at Ultrafast.
+- Every loop that waits has a limit, and fails with a message that says what did not happen. Count the limit in ticks,
+  so that it is the same on a slow computer, and use seconds only for a game that hangs or stands still.
+
 With the multiplayer module, `WarmJoinAsync` brings the client back mid-game as a player joining a running colony. The
 client's game leaves and quits. The host makes a fresh join point at the current tick, as Multiplayer does when a player
 joins, and a new client game joins through it. The host keeps its process, so its mods' static caches keep what they
