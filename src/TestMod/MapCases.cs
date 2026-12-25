@@ -93,7 +93,7 @@ public static partial class Actions
     private static Map MapByName(string name)
     {
         if (name == null) return Find.Maps.First();
-        Require(Named.maps.TryGetValue(name, out var id), $"No map named {name}");
+        Require(Named.maps.TryGetValue(name, out var id), $"No map named {name}; the named ones are: {LabelledOptions.Names(Named.maps.Keys)}");
         var map = Find.Maps.FirstOrDefault(m => m.uniqueID == id);
         Require(map != null, $"The map named {name} is gone");
         return map;

@@ -104,11 +104,16 @@ public static partial class Actions
 
     private static WorldObject NamedWorldObject(string name)
     {
-        Require(Named.worldObjects.TryGetValue(name, out var id), $"No world object named {name}");
+        Require(Named.worldObjects.TryGetValue(name, out var id),
+            $"No world object named {name}; the named ones are: {LabelledOptions.Names(Named.worldObjects.Keys)}");
         var found = WorldObjectById(id);
         Require(found != null, $"The world object named {name} is gone, or was never on this peer");
         return found;
     }
+
+    // A named world object by its name, any other by def and ID.
+    private static string WorldObjectName(WorldObject worldObject) =>
+        Named.worldObjects.FirstOrDefault(p => p.Value == worldObject.ID).Key ?? $"{worldObject.def.defName}#{worldObject.ID}";
 
     // What a named world object saves, and a caravan's members by name.
     private static object WorldObjectReport(int id)

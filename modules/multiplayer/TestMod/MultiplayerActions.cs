@@ -41,6 +41,8 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeCaravan));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameWorldObject));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameColonyMap));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(FireMapIncident));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(FireWorldIncident));
         RequireSynchronized = message => Require(MP.ExecutingCmds, message);
         RequireInterface = message => Require(!MP.ExecutingCmds, message);
         SetSpeed = SendSpeed;
@@ -112,6 +114,8 @@ public static partial class Actions
                 // Persistent sessions (synced dialogs such as a ritual or a trade) that hold this map's time.
                 pausing_sessions = m.MpComp().sessionManager.AllSessions.Concat(MP.WorldComp.sessionManager.AllSessions)
                     .Where(session => session.IsCurrentlyPausing(m)).Select(session => session.GetType().Name).ToArray() }).ToArray();
+        // What each colonist bar group's Dialogs button offers this player; empty for a spectator, who has no bar.
+        snapshot["dialogs_button"] = playing ? DialogsButtonSnapshot() : null;
         // Forced pauses (a dialog, a joining player) count: the clock is stopped either way.
         snapshot["world_paused"] = !playing || MP.game == null ? (bool?)null
             : MP.AsyncWorldTime.ActualRateMultiplier(MP.AsyncWorldTime.DesiredTimeSpeed) == 0f;

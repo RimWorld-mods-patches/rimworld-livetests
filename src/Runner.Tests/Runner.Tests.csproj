@@ -19,6 +19,7 @@
     <Compile Include="../TestMod/DesignatorArguments.cs" Link="TestMod/DesignatorArguments.cs" />
     <Compile Include="../TestMod/EnumValues.cs" Link="TestMod/EnumValues.cs" />
     <Compile Include="../TestMod/FreeTile.cs" Link="TestMod/FreeTile.cs" />
+    <Compile Include="../TestMod/LabelledOptions.cs" Link="TestMod/LabelledOptions.cs" />
     <Compile Include="../TestMod/RememberedScan.cs" Link="TestMod/RememberedScan.cs" />
     <Compile Include="../TestMod/StackFrames.cs" Link="TestMod/StackFrames.cs" />
   </ItemGroup>
