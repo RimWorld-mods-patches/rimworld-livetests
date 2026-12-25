@@ -41,13 +41,13 @@ internal abstract partial class MultiplayerSuite
     }
 
     /// <summary>
-    /// Turns threats off for every colony and the spectators on both peers; the harness does it for the active colony
-    /// only. A suite without threats calls it before a colony is founded, or the peers generate different maps, and
-    /// again after every load.
+    /// Turns threats off for every colony and the spectators in every game, the arbiter's too; the harness does it for
+    /// the active colony only. A suite without threats calls it before a colony is founded, or the games generate
+    /// different maps, and again after every load.
     /// </summary>
     protected async Task NoThreatsAsync()
     {
-        foreach (var peer in new[] { host, client })
+        foreach (var peer in LoggingPeers)
             await peer.EventAsync("no threats", "no_threats", ct);
     }
 

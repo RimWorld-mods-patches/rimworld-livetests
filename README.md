@@ -295,8 +295,9 @@ game for several colonies as a spectator, and these actions of the multiplayer m
   peers once the game is paused. A case pack adds its own values to either part through `ColonyFields`, as
   `SnapshotFields` does for the snapshot, and its suite asks for them with `ColoniesRequest`.
 - `no threats` turns threats off for every colony on one peer. `NoThreats` of a starting game does it for the active
-  colony only, so a suite without threats sends this to both peers before a colony is founded, or the two games
-  generate different maps, and again after every load. `found colony` is refused when the client's game lacks it.
+  colony only, so a suite without threats sends this to every game, the arbiter's too, before a colony is founded, or
+  the games generate different maps, and again after every load. `found colony` is refused when the client's game
+  lacks it.
 - `map speed` runs one `map` at a `speed`: `Paused`, `Normal`, `Fast`, `Superfast` or `Ultrafast`. Without a `map` it is
   the first colony's. It is refused in a game without async time, where Multiplayer ignores a map's own speed.
 
@@ -349,7 +350,9 @@ responding`, and one whose game ended fails it at once.
 
 The test mod lets labelled long events run without waiting for their loading window, but not in the arbiter: it has no
 window to draw, so such an event, a map's generation for example, freezes it in a player's game too. The wait then fails
-with `The arbiter is in the long event "GeneratingMap", its timer at 320 and the host's at 500`.
+with `The arbiter is in the long event "GeneratingMap", its timer at 320 and the host's at 500`. A join point is such an
+event as well (`MpCreatingJoinPoint`), so with an arbiter `save reload`, `WarmJoinAsync` and `ResyncClientAsync` fail
+until Multiplayer no longer freezes there.
 
 `WaitSameGame` works without an arbiter too. It compares each game's `game report`: the tick, and each map's ID, tile,
 size, ticks and pawns, with their name, kind, faction, position and health. The game must be paused, since the reports
