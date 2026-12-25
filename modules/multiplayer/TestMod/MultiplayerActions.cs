@@ -23,7 +23,8 @@ public static partial class Actions
     // stays out of the way, and its actions are never called. Its registration is a method of its own, so the runtime
     // only resolves Multiplayer's types once it knows Multiplayer is loaded. No static field may have a Multiplayer type
     // either: RimWorld reads every static field's type at startup. That includes the fields the compiler caches a lambda
-    // in, so module code loops over Multiplayer's objects rather than passing them to a lambda.
+    // in, so module code loops over Multiplayer's objects rather than passing them to a lambda. StartWithoutMultiplayerTests
+    // checks the built test mod for this.
     static partial void RegisterModules()
     {
         if (ModsConfig.IsActive(MultiplayerPackageId)) RegisterMultiplayer();
@@ -104,8 +105,7 @@ public static partial class Actions
                 speed = m.AsyncTime().DesiredTimeSpeed.ToString(), paused = m.AsyncTime().Paused,
                 viewers = m.AsyncTime().CurrentPlayerCount,
                 // Persistent sessions (synced dialogs such as a ritual or a trade) that hold this map's time.
-                pausing_sessions = m.MpComp().sessionManager.AllSessions.Concat(MP.WorldComp.sessionManager.AllSessions)
-                    .Where(session => session.IsCurrentlyPausing(m)).Select(session => session.GetType().Name).ToArray() }).ToArray();
+                pausing_sessions = PausingSessions(m) }).ToArray();
         // Forced pauses (a dialog, a joining player) count: the clock is stopped either way.
         snapshot["world_paused"] = !playing || MP.game == null ? (bool?)null
             : MP.AsyncWorldTime.ActualRateMultiplier(MP.AsyncWorldTime.DesiredTimeSpeed) == 0f;
@@ -124,7 +124,8 @@ public static partial class Actions
         return names.OrderBy(n => n).ToArray();
     }
 
-    private static MultiplayerSession countedSession;
+    // A MultiplayerSession, but no static field may have that type (see RegisterModules).
+    private static object countedSession;
     private static readonly Dictionary<string, int> commandTypes = new();
 
     // Counts each command this peer receives by type, from the first of its session on.
@@ -137,6 +138,15 @@ public static partial class Actions
         }
         var type = packet.type.ToString();
         commandTypes[type] = commandTypes.TryGetValue(type, out var count) ? count + 1 : 1;
+    }
+
+    // The type names of the sessions that pause this map; a loop, not a lambda over Session (see RegisterModules).
+    private static string[] PausingSessions(Map map)
+    {
+        var names = new List<string>();
+        foreach (var session in map.MpComp().sessionManager.AllSessions.Concat(MP.WorldComp.sessionManager.AllSessions))
+            if (session.IsCurrentlyPausing(map)) names.Add(session.GetType().Name);
+        return names.ToArray();
     }
 
     private static void SendSpeed(TimeSpeed speed)

@@ -13,7 +13,8 @@ namespace LiveTests;
 // window loses nothing.
 public static partial class Actions
 {
-    private static MultiplayerSession desyncSession;
+    // A MultiplayerSession, but no static field may have that type (see RegisterModules).
+    private static object desyncSession;
     private static Desync desync;
 
     private sealed class Desync
