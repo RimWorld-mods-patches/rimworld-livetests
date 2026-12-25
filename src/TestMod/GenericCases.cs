@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using LudeonTK;
 using RimWorld;
+using RimWorld.Planet;
 using Verse;
 
 namespace LiveTests;
@@ -22,13 +23,17 @@ public sealed class NamedThings : GameComponent
     public Dictionary<string, int> ids = new();
     /// <summary>Maps made by <c>Live: new map</c>, by name, to their unique ID.</summary>
     public Dictionary<string, int> maps = new();
+    /// <summary>World objects, such as the caravans of <c>Live: caravan</c>, by name, to their ID.</summary>
+    public Dictionary<string, int> worldObjects = new();
     public NamedThings(Game game) { }
     public override void ExposeData()
     {
         Scribe_Collections.Look(ref ids, "mpLiveNamedThings", LookMode.Value, LookMode.Value);
         Scribe_Collections.Look(ref maps, "mpLiveNamedMaps", LookMode.Value, LookMode.Value);
+        Scribe_Collections.Look(ref worldObjects, "mpLiveNamedWorldObjects", LookMode.Value, LookMode.Value);
         ids ??= new Dictionary<string, int>();
         maps ??= new Dictionary<string, int>();
+        worldObjects ??= new Dictionary<string, int>();
     }
 }
 
@@ -64,12 +69,14 @@ public static partial class Actions
         return ById(id);
     }
 
-    // Spawned things, and things a spawned pawn carries, wears or holds.
+    // Spawned things, a caravan's pawns, and things a spawned or travelling pawn carries, wears or holds.
     private static Thing ById(int id)
     {
         var maps = Find.Maps;
+        var travellers = Find.World?.worldObjects.Caravans.SelectMany(c => c.PawnsListForReading).ToList() ?? new List<Pawn>();
         return maps.SelectMany(m => m.listerThings.AllThings).FirstOrDefault(t => t.thingIDNumber == id)
-            ?? maps.SelectMany(m => m.mapPawns.AllPawnsSpawned).SelectMany(p =>
+            ?? travellers.FirstOrDefault(p => p.thingIDNumber == id)
+            ?? maps.SelectMany(m => m.mapPawns.AllPawnsSpawned).Concat(travellers).SelectMany(p =>
                     (p.apparel?.WornApparel ?? Enumerable.Empty<Thing>()).Concat(p.inventory?.innerContainer ?? Enumerable.Empty<Thing>())
                         .Concat(p.equipment?.AllEquipmentListForReading ?? Enumerable.Empty<Thing>()))
                 .FirstOrDefault(t => t.thingIDNumber == id);
@@ -330,27 +337,27 @@ public static partial class Actions
     /// Runs a button's own delegate, as a click would. In a multiplayer game Multiplayer must turn it into a command; if
     /// the sync patch is missing the click changes only this peer and the pair comparison fails.
     /// The button is a command held in a comp field ("comp" and "field"), or a gizmo whose label is the translation
-    /// of "label_key".
+    /// of "label_key". It is a named thing's ("thing"), or a named world object's ("world_object", such as a caravan;
+    /// "comp" is then a WorldObjectComp), which this peer then shows on the world and selects, as a click on it does.
     /// </summary>
-    [DebugAction(Category, "Live: press", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    [DebugAction(Category, "Live: press", allowedGameStates = AllowedGameStates.Playing)]
     public static void Press()
     {
         RequireInterface("Press from the interface, like a player");
         var request = Request();
-        var name = Str(request, "thing");
-        var thing = NamedThing(name);
-        Require(thing is { Spawned: true }, $"{name} is not spawned");
+        var (name, target) = ClickableTargetOf(request);
         Command command;
         if (Str(request, "field") is { } field)
         {
             var compType = Str(request, "comp");
-            var comp = (thing as ThingWithComps)?.AllComps.FirstOrDefault(c => c.GetType().FullName == compType);
-            Require(comp != null, $"{thing.def.defName} has no {compType}");
+            if (target is WorldObject) SelectAlone(target);
+            var comp = CompOf(target, compType);
+            Require(comp != null, $"{DefName(target)} has no {compType}");
             command = comp.GetType().GetField(field, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 ?.GetValue(comp) as Command;
             Require(command != null, $"{compType}.{field} is not a button");
         }
-        else command = (Command)FindGizmo(thing, null, Str(request, "label_key"));
+        else command = (Command)FindGizmo(target, null, Str(request, "label_key"));
         Require(!command.Disabled, $"{command.Label} is disabled: {command.disabledReason}");
         switch (command)
         {
@@ -358,7 +365,7 @@ public static partial class Actions
             case Command_Action action: action.action(); break;
             default: throw new InvalidOperationException($"{command.GetType().Name} buttons are not supported");
         }
-        Emit("pressed", new { thing = name, button = command.Label });
+        Emit("pressed", new { thing = target is Thing ? name : null, world_object = target is WorldObject ? name : null, button = command.Label });
     }
 
     /// <summary>
@@ -492,9 +499,11 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Everything the named things save, each with the unique ID of its map. Equal output on both peers means equal
-    /// state. Counts, areas and designations are the home map's; with more maps, "maps" lists each one's ID, name, tile
-    /// and size, and "other_maps" holds the other maps' counts, areas and designations by ID.
+    /// Everything the named things save, each with the unique ID of its map, and under "world_objects" the named world
+    /// objects, with whether they exist, their tile and a caravan's pawns. Equal output on both peers means equal state.
+    /// A pawn in a caravan is on no map (-1), and its holder is the caravan. Counts, areas and designations are
+    /// the home map's; with more maps, "maps" lists each one's ID, name, tile and size, and "other_maps" holds the other
+    /// maps' counts, areas and designations by ID.
     /// </summary>
     [DebugAction(Category, "Live: inspect", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Inspect()
@@ -525,6 +534,8 @@ public static partial class Actions
                 });
             }
         }
+        var worldObjects = Current.Game == null || Find.World == null ? new Dictionary<string, object>()
+            : Named.worldObjects.OrderBy(p => p.Key).ToDictionary(p => p.Key, p => WorldObjectReport(p.Value));
         if (Current.Game != null)
             foreach (var (name, id) in Named.ids.OrderBy(p => p.Key))
             {
@@ -546,7 +557,7 @@ public static partial class Actions
         var inspected = new Dictionary<string, object>
         {
             ["tick"] = tick, ["things"] = things, ["counts"] = home.Counts, ["areas"] = home.Areas, ["designations"] = home.Designations,
-            ["windows"] = windows, ["colonists"] = colonists,
+            ["windows"] = windows, ["colonists"] = colonists, ["world_objects"] = worldObjects,
         };
         // With one map there are no maps or other_maps.
         if (maps != null)
