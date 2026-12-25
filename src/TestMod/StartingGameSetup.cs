@@ -56,6 +56,10 @@ public sealed class StartingGame : GameComponent
         difficulty.allowViolentQuests = false;
         difficulty.peacefulTemples = true;
     }
+
+    /// <summary>Whether a difficulty is as <see cref="KeepThreatsOff"/> leaves it.</summary>
+    internal static bool ThreatsAreOff(Difficulty difficulty) =>
+        !difficulty.allowCaveHives && !difficulty.allowViolentQuests && difficulty.peacefulTemples;
 }
 
 /// <summary>

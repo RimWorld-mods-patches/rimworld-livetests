@@ -6,7 +6,7 @@ namespace LiveTests.Runner;
 /// A suite that runs Multiplayer: a host in a quicktest colony and a client in the main menu, which joins. Every pair
 /// check requires both peers playing, caught up, not desynced and agreeing on the suite's fixture.
 /// </summary>
-internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
+internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
     : SuiteBase([hostPeer, clientPeer], token)
 {
     /// <summary>Hardcoded in the test mod's host and join actions.</summary>
@@ -65,20 +65,23 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
 
     protected Task<JsonObject[]> Both(Func<Peer, Task<JsonObject>> work) => Each(work);
 
-    /// <summary>Hosts and joins; the host syncs no mod settings, so each game keeps its own.</summary>
-    protected Task<JsonNode> Connect() => Connect(ConfigSync.Off);
-
     /// <summary>
-    /// Hosts and joins. With <paramref name="configs"/> other than <see cref="ConfigSync.Off"/> the host syncs its mod
-    /// settings, and the client answers the mismatch window Multiplayer shows when its settings differ: Accept takes the
-    /// host's settings and restarts the client, which joins again, as "Fix and restart" does; Decline connects anyway
-    /// with the client's own. The evidence holds the join_configs event: whether the settings matched, and which
-    /// mods' differed.
+    /// Hosts and joins. By default the host syncs no mod settings, so each game keeps its own. With
+    /// <paramref name="configs"/> other than <see cref="ConfigSync.Off"/> it does, and the client answers the mismatch
+    /// window Multiplayer shows when its settings differ: Accept takes the host's settings and restarts the client,
+    /// which joins again, as "Fix and restart" does; Decline connects anyway with the client's own. The evidence holds
+    /// the join_configs event: whether the settings matched, and which mods' differed. With
+    /// <paramref name="multifaction"/> the game holds several colonies, and the client joins as a spectator (see
+    /// <see cref="FoundColonyAsync"/>). Without <paramref name="asyncTime"/> every map runs at one speed.
     /// </summary>
-    protected async Task<JsonNode> Connect(ConfigSync configs)
+    protected async Task<JsonNode> Connect(ConfigSync configs = ConfigSync.Off, bool multifaction = false, bool asyncTime = true)
     {
         await host.RequestAsync("host", "host_requested",
-            new JsonObject { ["sync_configs"] = configs != ConfigSync.Off, ["desync_traces"] = DesyncTraces }, ct);
+            new JsonObject
+            {
+                ["sync_configs"] = configs != ConfigSync.Off, ["desync_traces"] = DesyncTraces, ["multifaction"] = multifaction,
+                ["async_time"] = asyncTime,
+            }, ct);
         // Hosting is asynchronous: wait until the host plays and its server accepts connections before joining. The host
         // plays a moment before its server takes joins, longer with many mods, and Multiplayer turns an early join away.
         await Until(async () => await host.SnapshotAsync(ct) is var s && (bool?)s["connected"] == true && (bool?)s["accepting"] == true,
@@ -118,7 +121,7 @@ internal abstract class MultiplayerSuite(Peer hostPeer, Peer clientPeer, Cancell
     /// player who changed them since the last session: the settings the client's game wrote, such as with
     /// <c>setting</c>, and <paramref name="clientConfigs"/>, keyed as <see cref="PeerSpec.Configs"/> keys them, which are
     /// written into the client's Config folder before it starts. The host must sync its settings, as after
-    /// <see cref="Connect(ConfigSync)"/> with Accept or Decline, and the client answers the mismatch window with
+    /// <see cref="Connect"/> with Accept or Decline, and the client answers the mismatch window with
     /// <paramref name="answer"/>: Accept takes the host's settings and restarts the client, which joins again. The
     /// evidence holds the join_configs event, with the mods whose settings differed, and the files written.
     /// </summary>
