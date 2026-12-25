@@ -595,6 +595,10 @@ as a GUI case with its game window covered).
 dotnet test src/Runner.Tests
 ```
 
+`StartWithoutMultiplayerTests` checks a built test mod with the multiplayer module: one-game suites start it without
+Multiplayer, so nothing that RimWorld reads at startup, such as the type of a static field, may be Multiplayer's. The
+test is skipped until `src/TestMod` is built with that module; CI builds it and always runs the test.
+
 ## License
 
 [Apache License 2.0](LICENSE). Redistributions keep the [NOTICE](NOTICE): the wrapper a repo copies carries the
