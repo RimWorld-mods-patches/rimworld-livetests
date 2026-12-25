@@ -86,8 +86,9 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     /// <paramref name="configs"/> other than <see cref="ConfigSync.Off"/> it does, and the client answers the mismatch
     /// window Multiplayer shows when its settings differ: Accept takes the host's settings and restarts the client,
     /// which joins again, as "Fix and restart" does; Decline connects anyway with the client's own. The evidence holds
-    /// the join_configs event: whether the settings matched, and which mods' differed. With <paramref name="multifaction"/> the game holds several colonies, and the client joins as a
-    /// spectator (see <see cref="FoundColonyAsync"/>). Without <paramref name="asyncTime"/> every map runs at one speed.
+    /// the join_configs event: whether the settings matched, and which mods' differed. With
+    /// <paramref name="multifaction"/> the game holds several colonies, and the client joins as a spectator (see
+    /// <see cref="FoundColonyAsync"/>). Without <paramref name="asyncTime"/> every map runs at one speed.
     /// In a suite with an arbiter, the arbiter starts and plays before the client joins.
     /// </summary>
     protected async Task<JsonNode> Connect(ConfigSync configs = ConfigSync.Off, bool multifaction = false, bool asyncTime = true)
