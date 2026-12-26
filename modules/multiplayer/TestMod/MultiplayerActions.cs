@@ -48,6 +48,7 @@ public static partial class Actions
         SaveLoadRefusal = () => "A Multiplayer game reloads through a join point: use \"save reload\" (the module's), not \"save load\"";
         SnapshotFields.Add(MultiplayerSnapshot);
         ReadOnlyActions["colonies"] = Colonies;
+        ReadOnlyActions["game report"] = GameReport;
         new Harmony("rwmt.live-tests.commands").Patch(
             AccessTools.Method(typeof(ClientPlayingState), nameof(ClientPlayingState.HandleCommand)),
             prefix: new HarmonyMethod(typeof(Actions), nameof(CountCommand)));

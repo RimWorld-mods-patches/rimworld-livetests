@@ -25,9 +25,9 @@ public static partial class Actions
     };
 
     /// <summary>
-    /// From now on asks this game for its snapshot, inspect and state (and, with the multiplayer module, colonies) once at
-    /// each moment of leaving and loading a game, until "asked while leaving" reports. The request is the one the state
-    /// action is asked with, such as {"jobs": ["cook"]}.
+    /// From now on asks this game for its snapshot, inspect and state (and, with the multiplayer module, colonies and
+    /// game report) once at each moment of leaving and loading a game, until "asked while leaving" reports. The request is
+    /// the one the state action is asked with, such as {"jobs": ["cook"]}.
     /// </summary>
     [DebugAction(Category, "Live: ask while leaving", allowedGameStates = AllowedGameStates.Invalid)]
     public static void AskWhileLeaving()

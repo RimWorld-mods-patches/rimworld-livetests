@@ -118,6 +118,7 @@ internal abstract partial class MultiplayerSuite
         await Ask("state", "state", state, s => (int?)s["tick"] == -1 && state.All(group => s[group.Key] == null));
         await Ask("inspect", "inspected", new JsonObject(), s => (int?)s["tick"] == -1);
         await Ask("colonies", "colonies", new JsonObject(), s => s["own"] == null && s["shared"] == null);
+        await Ask("game report", "game_report", new JsonObject(), s => (int?)s["game_tick"] == -1 && s["maps"] == null);
         return problems;
     }
 
