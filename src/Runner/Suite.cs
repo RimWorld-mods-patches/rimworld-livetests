@@ -365,6 +365,29 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         peer.RequestAsync("right click", "right_clicked", new JsonObject { ["at"] = at, ["open_only"] = true }, ct);
 
     /// <summary>
+    /// Fires an incident, by its def's name, on a named caravan (<paramref name="worldObject"/>) or map, by default the
+    /// home map, for the player of this game. With <paramref name="check"/> it only happens when the game says that it may
+    /// happen now. The answer holds "allowed", null without a check, and "fired".
+    /// </summary>
+    protected Task<JsonObject> FireIncident(Peer peer, string incident, string? worldObject = null, string? map = null,
+        double? points = null, bool check = false) =>
+        peer.RequestAsync("incident", "incident", new JsonObject
+        {
+            ["incident"] = incident, ["world_object"] = worldObject, ["map"] = map, ["points"] = points, ["check"] = check,
+        }, ct, timeoutSeconds: 60);
+
+    /// <summary>One game's open dialogs, the topmost first, each with its text and its options with their keys.</summary>
+    protected async Task<JsonArray> OpenDialogs(Peer peer) =>
+        (JsonArray)(await peer.RequestAsync("dialog", "dialogs", new JsonObject(), ct))["dialogs"]!.DeepClone();
+
+    /// <summary>
+    /// Chooses the option of one game's topmost dialog labelled with the translation of a key, as a click does;
+    /// <paramref name="text"/> tells apart options of the same key.
+    /// </summary>
+    protected Task<JsonObject> PickInDialog(Peer peer, string pick, string? text = null) =>
+        peer.RequestAsync("dialog", "dialog_picked", new JsonObject { ["pick"] = pick, ["text"] = text }, ct);
+
+    /// <summary>
     /// Opens an inspect tab for a named thing on one game, as a player does, and inside its draw changes a field,
     /// presses a button or calls a method: <paramref name="change"/> holds "field", "on" and "value", "button", or
     /// "invoke" and "args". <paramref name="draw"/> names the method compat or Multiplayer watches, when that is not the

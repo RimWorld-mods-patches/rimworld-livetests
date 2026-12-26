@@ -16,8 +16,8 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, name world object, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
-| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, the arbiter, config sync, session state, save/reload, rejoin and warm join through join points |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, name world object, incident, dialog, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
+| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, the Dialogs button, the arbiter, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
 | `pins.json` | The mods every run loads: Harmony and RIMAPI |
@@ -251,6 +251,75 @@ await OpenRightClickMenu(client, "meal");          // options and keys, nothing 
 await RightClick(client, "meal", "ConsumeThing");  // the cook eats the meal, on both peers
 ```
 
+`incident` fires an incident, by its def's name, on a named caravan (`world_object`) or a `map`, by default the home
+map, as the dev menu does. It is a synchronized command of the player who asks, so fire it from the game whose colony owns
+the caravan or map. A named world object with an open map, such as an ambush, stands for that map. Without `check` the
+game's own conditions don't hold it back. With `check: true` the game is first asked whether the incident may happen now,
+and it only happens then. The event reports `allowed`, the game's answer, and `fired`, whether it happened. `points` gives
+a threat's size. `SolarFlare`, `Eclipse` and `Aurora` happen to a map only with Multiplayer; without it they belong to the
+whole world, which the action doesn't target. Two things to know about `check`:
+
+- a caravan that still stands on its home tile, as `caravan` leaves it, may not have a meeting, a demand or an ambush,
+  because that tile has a map already. Without `check` a meeting opens there, but its battle would use the home map;
+- a few incidents have an earliest day, such as day 60 for `ToxicFallout`, which a suite's new colony has not reached.
+
+When both players fire incidents, wait until both games have the first one, its dialog or its letter, before the other
+player fires the next. Each command writes its event on both games, and a request takes the next event of its name, so
+the answer could otherwise be about the other player's incident.
+
+`dialog` reports one game's open dialogs, the topmost first: the type, title and text, and each option with its text, its
+translation keys, whether it is disabled, and why. With `pick` it chooses an option of the topmost one by its key, as a
+click does, so a case reads the same in every language. Several keys can have the same text, such as "Attack": `keys`
+then lists them all, and `pick` takes the one the game uses, `CaravanMeeting_Attack`. The action knows dialogs with a
+text and options (`Dialog_NodeTree`), such as a meeting or an opened letter, and message boxes (`Dialog_MessageBox`). It
+doesn't wait for the second in which a new dialog takes no clicks. An unknown incident, target or option fails the
+action with the ones there are:
+
+```csharp
+var fired = await FireIncident(client, "CaravanMeeting", worldObject: "caravan");  // check: true asks first
+if ((bool?)fired["fired"] != true) throw new CaseFailure("No meeting: " + fired.ToJsonString());
+JsonArray? onHost = null;
+await Until(async () => (onHost = await OpenDialogs(host)).Count == 1
+    && JsonNode.DeepEquals(onHost, await OpenDialogs(client)), 15, "The two games' dialogs differ");
+// onHost[0]["options"]: […, {"text":"Move on","keys":["CaravanMeeting_MoveOn"],"disabled":false,"reason":null}]
+await PickInDialog(client, "CaravanMeeting_MoveOn");  // closes the dialog on both peers
+```
+
+The snapshot lists each game's open `windows` by type, the topmost last. These include the panes the game opens itself,
+such as `RimWorld.Planet.WorldInspectPane` once a meeting has jumped to the caravan, so look for the type you mean rather
+than for an empty list. It also lists the game's `letters`, the oldest first, each with its `def`, `label` and `target`:
+a named thing or world object by its name, any other as `<def>#<ID>`, and a place as `(32, 0, 83) on map 0` or
+`tile 1234`:
+
+```csharp
+await FireIncident(host, "ResourcePodCrash");
+await WaitPair(p => p.All(s => s["letters"]!.AsArray().Any(l => (string?)l!["def"] == "PositiveEvent")));
+```
+
+With the multiplayer module the snapshot's `dialogs_button` lists each group on that player's colonist bar, a map or a
+caravan, with what Multiplayer's Dialogs button under it offers: open sessions such as a caravan split. A group without
+options has no button, and a spectator has no groups. `dialogs_button` is null while the game is not playing, and with a
+Multiplayer that doesn't have the method the harness reads this from. `dialogs button` chooses one by its key, which
+brings back a window the player closed. A split, closed and opened again:
+
+```csharp
+const string split = "Multiplayer.Client.Persistent.CaravanSplittingProxy";
+bool Open(JsonObject snapshot) => snapshot["windows"]!.AsArray().Any(w => (string?)w == split);
+
+await client.RequestAsync("press", "pressed",
+    new JsonObject { ["world_object"] = "caravan", ["label_key"] = "CommandSplitCaravan" }, ct);
+await WaitPair(p => p.All(Open));  // Multiplayer opens it for both players
+await client.RequestAsync("view", "view_requested", new JsonObject(), ct);  // invoke needs a map in view
+await client.RequestAsync("invoke", "invoked", new JsonObject
+{
+    ["type"] = split, ["on"] = "window", ["method"] = "Close", ["args"] = new JsonArray("false"),
+}, ct);
+await WaitPair(p => !Open(p[1]));
+// p[1]["dialogs_button"]: [{"group":"map 0","map":0,"options":[]}, {"group":"caravan","map":-1,"options":
+//   [{"text":"Caravan splitting session","keys":["MpCaravanSplittingSession"],"disabled":false}]}]
+await OpenFromDialogsButton(client, "MpCaravanSplittingSession", worldObject: "caravan");
+```
+
 `setting` sets or reads a mod's setting on one game, never synchronized: settings are each player's own. It sets a
 field of the mod's `ModSettings` by a dotted path, static fields included, and writes the mod's settings file as its
 settings window does when it closes; `XmlSetting` does the same for a key XML Extensions keeps. With `window: true`
@@ -412,8 +481,8 @@ await RunPairUntil(p => p.All(v => (int?)v["game_tick"] >= start + 2500));
 // diverging frame (trace 12) on the client: RimWorld.Storyteller.Void StorytellerTick(), on the host: MyMod.Comp.Void Tick()
 ```
 
-`snapshot` reports each game's session, `inspect` the named things and the map's counts, and `state` the groups a case
-asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
+`snapshot` reports each game's session, view, windows and letters, `inspect` the named things and the map's counts, and
+`state` the groups a case asks for: area cells around a named thing, work priorities, bills in order (load ID, suspended, repeat settings),
 designations, current jobs (def, load ID, targets, and the queued targets and counts that hold a bill job's
 ingredients), named world objects, and map, game or world components by full type name, saved through `Scribe`. With the
 multiplayer module, `WaitState` compares the groups on both peers and fails with the entries that differ, such as `bills.stove[0].suspended:

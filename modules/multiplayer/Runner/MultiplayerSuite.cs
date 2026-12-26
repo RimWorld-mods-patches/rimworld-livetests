@@ -215,6 +215,16 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     }
 
     /// <summary>
+    /// Opens a window from the Dialogs button of one player's colonist bar: the button of a named caravan
+    /// (<paramref name="worldObject"/>) or of a map, by default the home map, and the option labelled with the
+    /// translation of a key; <paramref name="text"/> tells apart options of the same key.
+    /// </summary>
+    protected Task<JsonObject> OpenFromDialogsButton(Peer peer, string pick, string? worldObject = null, string? map = null,
+        string? text = null) =>
+        peer.RequestAsync("dialogs button", "dialogs_button",
+            new JsonObject { ["pick"] = pick, ["world_object"] = worldObject, ["map"] = map, ["text"] = text }, ct);
+
+    /// <summary>
     /// A join request. A game that restarts reads Multiplayer's tracing mode from its settings again, so every join
     /// asks for traces again.
     /// </summary>

@@ -70,6 +70,8 @@ public static partial class Actions
             ["view"] = ViewKind(),
             ["dlc"] = ActiveDlc(),
             ["selected"] = Selected(),
+            ["windows"] = OpenWindows(),
+            ["letters"] = Letters(),
         };
         foreach (var add in SnapshotFields) add(snapshot);
         Emit("snapshot", snapshot);
