@@ -11,7 +11,7 @@ internal static class FreeTile
     /// The lowest tile ID among the neighbours with no reason against them, the same on every peer whatever order the
     /// world grid lists them in; or -1, with a refusal naming each neighbour and its reason.
     /// </summary>
-    public static int Pick(IEnumerable<(int Tile, string? Reason)> neighbours, int home, out string? refusal)
+    public static int Pick(IEnumerable<(int Tile, string? Reason)> neighbours, string from, out string? refusal)
     {
         var sorted = neighbours.OrderBy(n => n.Tile).ToList();
         foreach (var (tile, reason) in sorted)
@@ -20,7 +20,7 @@ internal static class FreeTile
                 refusal = null;
                 return tile;
             }
-        refusal = $"No free tile next to the home tile {home}: "
+        refusal = $"No free tile next to {from}: "
             + (sorted.Count == 0 ? "it has no neighbours" : string.Join("; ", sorted.Select(n => $"{n.Tile}: {n.Reason}")));
         return -1;
     }

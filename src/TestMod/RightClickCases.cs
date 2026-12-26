@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using LudeonTK;
 using RimWorld;
@@ -52,16 +53,8 @@ public static partial class Actions
                 Emit("right_clicked", new { at, options = labels, keys = options.Select(o => OptionKey(o.Label)).ToArray(), picked = (string)null });
                 return;
             }
-            var key = Str(request, "pick");
-            Require(key != null, "Say which option to \"pick\", or open the menu with \"open_only\"");
-            var text = Str(request, "text");
-            var matching = options.Where(o => LabelMatches(key, o.Label) && (text == null || o.Label.Contains(text))).ToList();
-            Require(matching.Count > 0, $"No option with key {key}{(text == null ? "" : $" containing \"{text}\"")} at {at}; the options are: "
-                + string.Join(", ", options.Select(o => $"\"{o.Label}\" ({OptionKey(o.Label) ?? "no key"})")));
-            Require(matching.Count == 1, $"Several options with key {key} at {at}; tell them apart with \"text\": "
-                + string.Join(", ", matching.Select(o => $"\"{o.Label}\"")));
-            var option = matching[0];
-            Require(!option.Disabled, $"\"{option.Label}\" is disabled");
+            Require(Str(request, "pick") != null, "Say which option to \"pick\", or open the menu with \"open_only\"");
+            var option = PickOption(request, options, $"at {at}");
             option.Chosen(colonistOrdering: true, menu);
             Emit("right_clicked", new { at, options = labels, keys = (string[])null, picked = option.Label });
         }
@@ -69,6 +62,20 @@ public static partial class Actions
         {
             Find.WindowStack.TryRemove(menu, doCloseSound: false);
         }
+    }
+
+    // The option a request picks: "pick" is its label's key, "text" tells apart options of the same key.
+    private static FloatMenuOption PickOption(JsonElement request, IReadOnlyCollection<FloatMenuOption> options, string where)
+    {
+        var key = Str(request, "pick");
+        var text = Str(request, "text");
+        var matching = options.Where(o => LabelMatches(key, o.Label) && (text == null || o.Label.Contains(text))).ToList();
+        Require(matching.Count > 0, $"No option with key {key}{(text == null ? "" : $" containing \"{text}\"")} {where}; the options are: "
+            + string.Join(", ", options.Select(o => $"\"{o.Label}\" ({OptionKey(o.Label) ?? "no key"})").DefaultIfEmpty("none")));
+        Require(matching.Count == 1, $"Several options with key {key} {where}; tell them apart with \"text\": "
+            + string.Join(", ", matching.Select(o => $"\"{o.Label}\"")));
+        Require(!matching[0].Disabled, $"\"{matching[0].Label}\" is disabled");
+        return matching[0];
     }
 
     private static readonly Dictionary<string, Regex> LabelPatterns = new();

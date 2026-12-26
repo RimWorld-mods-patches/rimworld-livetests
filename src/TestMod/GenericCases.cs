@@ -25,15 +25,19 @@ public sealed class NamedThings : GameComponent
     public Dictionary<string, int> maps = new();
     /// <summary>World objects, such as the caravans of <c>Live: caravan</c>, by name, to their ID.</summary>
     public Dictionary<string, int> worldObjects = new();
+    /// <summary>What <c>Live: send caravan</c> waits for: the arrivals of named caravans, by name.</summary>
+    internal Dictionary<string, Actions.CaravanArrivals> arrivals = new();
     public NamedThings(Game game) { }
     public override void ExposeData()
     {
         Scribe_Collections.Look(ref ids, "mpLiveNamedThings", LookMode.Value, LookMode.Value);
         Scribe_Collections.Look(ref maps, "mpLiveNamedMaps", LookMode.Value, LookMode.Value);
         Scribe_Collections.Look(ref worldObjects, "mpLiveNamedWorldObjects", LookMode.Value, LookMode.Value);
+        Scribe_Collections.Look(ref arrivals, "mpLiveCaravanArrivals", LookMode.Value, LookMode.Deep);
         ids ??= new Dictionary<string, int>();
         maps ??= new Dictionary<string, int>();
         worldObjects ??= new Dictionary<string, int>();
+        arrivals ??= new Dictionary<string, Actions.CaravanArrivals>();
     }
 }
 
