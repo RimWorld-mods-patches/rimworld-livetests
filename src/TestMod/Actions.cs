@@ -15,6 +15,7 @@ public sealed class LiveTestMod : Mod
         Actions.Register();
         LongEventDisplayPatch.Apply();
         ActionScanPatch.Apply();
+        MainMenuEvent.Apply();
         StartingGameSetup.Apply();
         Log.Message("[LIVE] registered");
     }
@@ -56,14 +57,28 @@ public static partial class Actions
 
     internal static void EmitStartingGame(object world) => Emit("starting_game", world);
 
+    internal static void ReportMainMenu() => Emit("main_menu", new { });
+
+    /// <summary>
+    /// Whether there is a game to read. While RimWorld leaves or loads one, Current.Game, the maps and the world can be
+    /// null, empty or half-made, each at another moment, and another thread changes them. A read-only action then reports
+    /// that it has no value (-1 or null) and reads none of them.
+    /// </summary>
+    internal static bool GameReady =>
+        Current.ProgramState == ProgramState.Playing && !LongEvents.ChangeTheGame && Current.Game != null;
+
+    /// <summary>
+    /// This game's state, at any time: without a game to read (see <see cref="GameReady"/>) a tick or an ID is -1 and any
+    /// other value of the game null.
+    /// </summary>
     [DebugAction(Category, "Live: snapshot", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Snapshot()
     {
         var snapshot = new Dictionary<string, object>
         {
             ["entry_scene"] = GenScene.InEntryScene,
-            ["game_tick"] = Current.ProgramState != ProgramState.Playing ? -1 : Find.TickManager.TicksGame,
-            ["current_map"] = Current.Game == null ? -1 : Find.CurrentMap?.uniqueID ?? -1,
+            ["game_tick"] = GameReady ? Find.TickManager.TicksGame : -1,
+            ["current_map"] = GameReady ? Find.CurrentMap?.uniqueID ?? -1 : -1,
             // A long event runs or waits: the game is still loading, as it is until a -quicktest start and the events
             // mods queue behind it (Multiplayer's startup among them) are done.
             ["loading"] = LongEventHandler.AnyEventNowOrWaiting,

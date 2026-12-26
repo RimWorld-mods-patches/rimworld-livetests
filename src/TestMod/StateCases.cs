@@ -29,11 +29,34 @@ public static partial class Actions
     /// "defs", a list of {"def": def type, such as "RecipeDef", "name": def name, "fields": dotted paths}: the fields'
     /// values, keyed "RecipeDef/Make_StoneBlocksGranite", for mods that write defs from their settings.
     /// A case pack's own groups, registered in <see cref="StateGroups"/>, are asked for by their name the same way.
-    /// A name that is neither fails the action with the name.
+    /// A name that is neither fails the action with the name. Without a game to read, such as while the game leaves or
+    /// loads one, "tick" is -1 and every group null.
     /// For example {"bills": ["stove"], "jobs": ["cook"], "components": ["RimWorld.MapComponent_X"]}.
     /// </summary>
-    [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.Playing)]
-    public static void State() => Emit("state", StateOf(Request()));
+    [DebugAction(Category, "Live: state", allowedGameStates = AllowedGameStates.Invalid)]
+    public static void State() => ReportState(Request());
+
+    // A load reports its state from the loading thread through StateOf, which therefore does not ask whether the game is
+    // ready.
+    private static void ReportState(JsonElement request) => Emit("state", GameReady ? StateOf(request) : NoState(request));
+
+    // Without a game every group asked for is null.
+    private static Dictionary<string, object> NoState(JsonElement request)
+    {
+        RequireKnownGroups(request);
+        var state = new Dictionary<string, object> { ["tick"] = -1 };
+        if (request.ValueKind == JsonValueKind.Object)
+            foreach (var group in request.EnumerateObject()) state[group.Name] = null;
+        return state;
+    }
+
+    private static void RequireKnownGroups(JsonElement request)
+    {
+        if (request.ValueKind != JsonValueKind.Object) return;
+        foreach (var group in request.EnumerateObject().Select(p => p.Name))
+            Require(BuiltInGroups.Contains(group) || StateGroups.ContainsKey(group),
+                $"No state group {group}. Groups: {string.Join(", ", BuiltInGroups.Concat(StateGroups.Keys))}");
+    }
 
     private static readonly string[] BuiltInGroups = { "areas", "work", "bills", "designations", "jobs", "world_objects", "components", "defs" };
 
@@ -50,9 +73,7 @@ public static partial class Actions
     {
         var state = new Dictionary<string, object> { ["tick"] = Find.TickManager.TicksGame };
         if (request.ValueKind != JsonValueKind.Object) return state;
-        foreach (var group in request.EnumerateObject().Select(p => p.Name))
-            Require(BuiltInGroups.Contains(group) || StateGroups.ContainsKey(group),
-                $"No state group {group}. Groups: {string.Join(", ", BuiltInGroups.Concat(StateGroups.Keys))}");
+        RequireKnownGroups(request);
         if (request.TryGetProperty("areas", out var areas))
             state["areas"] = areas.EnumerateArray().Select(a =>
             {

@@ -347,6 +347,31 @@ await NoThreatsAsync();
 await TakeColonyAsync(client, "Colony B");
 ```
 
+In every suite, a game reports `main_menu` each time it gets back to the main menu. It does not when the game starts,
+but with the multiplayer module it does during a `rejoin`, which passes through the menu. A client can `join` from there:
+
+```csharp
+await client.EventAsync("disconnect", "main_menu", ct, 60);
+await client.InvokeAsync("join", ct);
+```
+
+A game can be asked for its state at any time, also while it leaves or loads a game. RimWorld does both on a second
+thread, which empties the maps and the world while the game still counts as playing. Until there is a whole game again,
+`snapshot` reports `game_tick` and `current_map` as -1, and `view`, `selected` and `world` as null; with the multiplayer
+module also `connected` as false, and `maps` and `world_paused` as null. `state` reports `tick` -1 and null for every
+group, `inspect` `tick` -1 and nothing else, `colonies` null for both parts, and `game report` `game_tick` -1 and null for
+`maps`. The same goes for a moment in which a running game generates a map on a second thread. `WaitPair`, `WaitState`,
+`WaitColoniesAsync` and `WaitSameGame` go on waiting then. A real error in an action, such as in a case pack's own
+snapshot field, still fails it. A case pack's field that reads the game must ask `GameReady` first, or it can fail in
+those moments:
+
+```csharp
+SnapshotFields.Add(snapshot => snapshot["my_total"] = GameReady ? Find.World.GetComponent<MyLedger>().Total : -1);
+```
+
+`AskWhileLeavingAsync` tests this in the harness itself: it asks the client at each of those moments, held on purpose,
+while it leaves, joins and rejoins. It needs a paused game, and leaves the client joined again.
+
 After a failed case, `ResyncClientAsync` brings the client back the same way, from whatever state the case left it in:
 desynced, apart from the host without a desync, or still in sync. It only needs the host's game paused. The next case
 then starts from a fresh join point, with a new client game and the host's game reloaded, so neither keeps what the

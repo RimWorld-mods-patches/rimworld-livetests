@@ -56,21 +56,26 @@ public static partial class Actions
     /// <summary>
     /// What this game holds, to compare games with: the game's tick, and each map's ID, tile, size, ticks and pawns (ID,
     /// name, kind, faction, position and health). Equal in every game of a session once the game is paused.
+    /// Without a game to read, such as while the client joins again, the tick is -1 and the maps are null.
     /// </summary>
-    [DebugAction(Category, "Live: game report", allowedGameStates = AllowedGameStates.Playing)]
-    public static void GameReport() => Emit("game_report", new
+    [DebugAction(Category, "Live: game report", allowedGameStates = AllowedGameStates.Invalid)]
+    public static void GameReport()
     {
-        game_tick = Find.TickManager.TicksGame,
-        maps = Find.Maps.OrderBy(m => m.uniqueID).Select(m => new
+        var ready = GameReady;
+        Emit("game_report", new
         {
-            id = m.uniqueID, tile = m.Tile.ToString(), size = m.Size.ToString(), ticks = m.AsyncTime()?.mapTicks,
-            pawns = m.mapPawns.AllPawnsSpawned.OrderBy(p => p.thingIDNumber).Select(p => new
+            game_tick = ready ? Find.TickManager.TicksGame : -1,
+            maps = !ready ? null : Find.Maps.OrderBy(m => m.uniqueID).Select(m => new
             {
-                id = p.thingIDNumber, name = p.Name?.ToStringFull, kind = p.kindDef.defName, faction = p.Faction?.loadID,
-                position = p.Position.ToString(), health = Math.Round(p.health.summaryHealth.SummaryHealthPercent, 4),
+                id = m.uniqueID, tile = m.Tile.ToString(), size = m.Size.ToString(), ticks = m.AsyncTime()?.mapTicks,
+                pawns = m.mapPawns.AllPawnsSpawned.OrderBy(p => p.thingIDNumber).Select(p => new
+                {
+                    id = p.thingIDNumber, name = p.Name?.ToStringFull, kind = p.kindDef.defName, faction = p.Faction?.loadID,
+                    position = p.Position.ToString(), health = Math.Round(p.health.summaryHealth.SummaryHealthPercent, 4),
+                }).ToArray(),
             }).ToArray(),
-        }).ToArray(),
-    });
+        });
+    }
 
     /// <summary>
     /// For testing the harness only: queues a long event with a label on this game alone, as a map's generation does. A

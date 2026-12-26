@@ -190,10 +190,16 @@ public static partial class Actions
     /// the ID of its colony, and whether it is a spectator instead. "shared" must be equal on both peers once the game
     /// is paused: the colonies with the players in each, the maps with the colony they belong to and their ticks, and
     /// the colonists on them. The case pack can add values to both parts through ColonyFields.
+    /// Without a game to read, such as while the client joins again, both are null.
     /// </summary>
-    [DebugAction(Category, "Live: colonies", allowedGameStates = AllowedGameStates.Playing)]
+    [DebugAction(Category, "Live: colonies", allowedGameStates = AllowedGameStates.Invalid)]
     public static void Colonies()
     {
+        if (!GameReady)
+        {
+            Emit("colonies", new { own = (object)null, shared = (object)null });
+            return;
+        }
         Require(MP.Client != null && MP.game != null, "No Multiplayer game is running");
         var own = new Dictionary<string, object>
         {

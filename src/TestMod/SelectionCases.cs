@@ -32,6 +32,6 @@ public static partial class Actions
     }
 
     // Things by name, other selections (zones, plans) by their text. Null outside a game.
-    private static string[] Selected() => Current.ProgramState != ProgramState.Playing ? null
+    private static string[] Selected() => !GameReady ? null
         : Find.Selector.SelectedObjects.Select(o => o is Thing thing ? ThingName(thing) : o.ToString()).ToArray();
 }

@@ -40,6 +40,6 @@ public static partial class Actions
     }
 
     // "world" or "map": what this peer shows. Null outside a game.
-    private static string ViewKind() => Current.ProgramState != ProgramState.Playing ? null
+    private static string ViewKind() => !GameReady ? null
         : WorldRendererUtility.WorldSelected ? "world" : "map";
 }

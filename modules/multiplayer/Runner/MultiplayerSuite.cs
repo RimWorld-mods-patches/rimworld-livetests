@@ -417,7 +417,10 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
             if (differences.Count == 0 && Arbiter != null)
                 differences = await ArbiterDifferencesAsync("state", "state", request, pair[0], deadline);
             string last;
-            if (differences.Count > 0)
+            // A game that is leaving or loading has no state, and two of them are not equal.
+            if (pair.Any(p => (int?)p["tick"] == -1))
+                last = "a game had no state to report";
+            else if (differences.Count > 0)
                 last = "peers differ: " + string.Join("; ", differences.Take(10));
             else if (condition == null || condition(pair[0]))
                 return pair;
@@ -467,6 +470,17 @@ internal static class MultiplayerAcceptance
             throw new CaseFailure("The arbiter must be playing: " + Acceptance.Show(pair));
         if (!FixturesEqual(pair[0], pair[1], fixtureKeys))
             throw new CaseFailure("Peer fixtures differ: " + Acceptance.Show(pair));
+    }
+
+    /// <summary>
+    /// The entries in which two game reports differ. A game that is leaving or loading has none, and two of them are not
+    /// equal: then the games without one are named instead.
+    /// </summary>
+    public static List<string> GameDifferences(JsonObject a, JsonObject b, string roleA, string roleB)
+    {
+        var without = new[] { (Report: a, Role: roleA), (Report: b, Role: roleB) }
+            .Where(g => (int?)g.Report["game_tick"] == -1).Select(g => $"the {g.Role} had no game to report").ToList();
+        return without.Count > 0 ? without : Acceptance.Differences(a, b, roleA, roleB);
     }
 
     /// <summary>
