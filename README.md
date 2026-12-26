@@ -129,6 +129,24 @@ A suite drives a game through the test mod's debug actions, `Live: <name>`, with
 commands; changes a player makes (press, invoke, designate, gui) run from the interface of one peer, so a missing
 sync patch changes only that peer's game.
 
+Each request has an ID, such as `client-12`, and the test mod writes it in `request` on every event the request causes. A
+synchronized command carries the ID to every game, which all write its event. `RequestAsync` returns only the event with
+its own ID, so both players can ask for the same action at once and each gets its own answer. A request whose event never
+comes fails with `No spawned event from client for request client-12 ('Live: colonist') in 15 s`, and with the requests
+that did get such an event. `Peer.EventAsync`, for an action without a request, takes the next event of its name, whoever
+caused it.
+
+A case pack's own actions and synchronized methods need nothing for this, as long as they report before they return. One
+that reports later, such as once a window was drawn, keeps `RequestId` from when it ran and gives it to `Emit`:
+
+```csharp
+pickRequest = RequestId;                                     // in the action
+Emit("road_picked", new { road = roadToPick }, pickRequest); // when the menu was drawn
+```
+
+`AskWhileCommandWaitsAsync` tests this in the harness itself. It holds back one game with `hold commands` until the other
+player's command and its own both wait there, so the other's event always comes first.
+
 RIMAPI lists and runs the actions (`/api/v1/dev/debug-actions`). Before it runs one it makes the debug menu's own
 check: an action declares the game states it needs (`allowedGameStates`), and one that needs a map
 (`PlayingOnMap`) is refused while the world shows. A refused or failing action fails the case with RIMAPI's message,
@@ -262,10 +280,6 @@ whole world, which the action doesn't target. Two things to know about `check`:
 - a caravan that still stands on its home tile, as `caravan` leaves it, may not have a meeting, a demand or an ambush,
   because that tile has a map already. Without `check` a meeting opens there, but its battle would use the home map;
 - a few incidents have an earliest day, such as day 60 for `ToxicFallout`, which a suite's new colony has not reached.
-
-When both players fire incidents, wait until both games have the first one, its dialog or its letter, before the other
-player fires the next. Each command writes its event on both games, and a request takes the next event of its name, so
-the answer could otherwise be about the other player's incident.
 
 `dialog` reports one game's open dialogs, the topmost first: the type, title and text, and each option with its text, its
 translation keys, whether it is disabled, and why. With `pick` it chooses an option of the topmost one by its key, as a

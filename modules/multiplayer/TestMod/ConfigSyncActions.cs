@@ -19,6 +19,8 @@ public static partial class Actions
     private static bool configsHooked;
     // How the next join answers a config mismatch: "accept", "decline", or null to leave the window to a player.
     private static string configAnswer;
+    // The join request that gave the answer: its event comes once the host's settings are compared.
+    private static string configRequestId;
 
     // The harness's own mods, whose settings are each peer's (RIMAPI's holds its port): never synced or compared.
     private static readonly string[] HarnessMods = ["redeyedev.rimapi", "livetests.testmod"];
@@ -30,6 +32,7 @@ public static partial class Actions
     {
         Require(answer is null or "accept" or "decline", $"\"configs\" is accept or decline, not {answer}");
         configAnswer = answer;
+        configRequestId = RequestId;
         if (answer == null || configsHooked) return;
         ConfigHarmony.Patch(AccessTools.Method(typeof(JoinData), nameof(JoinData.CompareToLocal)),
             postfix: new HarmonyMethod(typeof(Actions), nameof(ComparedToHost)));
@@ -54,13 +57,15 @@ public static partial class Actions
     {
         if (configAnswer == null || !__result) return;
         // Nothing to answer: the join goes on.
-        Emit("join_configs", new { match = true, synced = remote.hasConfigs, differing = DifferingConfigs(remote), answer = configAnswer });
+        Emit("join_configs", new { match = true, synced = remote.hasConfigs, differing = DifferingConfigs(remote), answer = configAnswer },
+            configRequestId);
         configAnswer = null;
     }
 
     private static void MismatchShown(JoinDataWindow __instance)
     {
         var answer = configAnswer;
+        var requestId = configRequestId;
         if (answer == null) return;
         configAnswer = null;
         // Answered on the next update, once the window is open, as a player's click would.
@@ -76,7 +81,7 @@ public static partial class Actions
                     Log.Message("[LIVE] connecting anyway, keeping this game's settings");
                     __instance.connectAnywayCallback();
                     __instance.Close(false);
-                    Emit("join_configs", new { match = false, synced = remote.hasConfigs, differing, answer });
+                    Emit("join_configs", new { match = false, synced = remote.hasConfigs, differing, answer }, requestId);
                     return;
                 }
                 Require(remote.hasConfigs, "The host does not sync configs; host with sync_configs");
@@ -94,7 +99,7 @@ public static partial class Actions
                 Require(restart.Values.All(v => !string.IsNullOrEmpty(v)), "Multiplayer set no restart variables: "
                     + string.Join(", ", restart.Keys));
                 Multiplayer.Client.Multiplayer.StopMultiplayerAndClearAllWindows();
-                Emit("join_configs", new { match = false, synced = true, differing, answer, restart });
+                Emit("join_configs", new { match = false, synced = true, differing, answer, restart }, requestId);
             }
             catch (Exception e)
             {

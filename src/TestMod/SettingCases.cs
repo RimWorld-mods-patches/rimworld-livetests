@@ -17,6 +17,7 @@ public static partial class Actions
     // The settings window a request opened, until it is drawn once and closed.
     private static Dialog_ModSettings settingWindow;
     private static Dictionary<string, object> settingEvent;
+    private static string settingRequestId;
     private static int settingDraws;
     private static bool settingWindowHooked;
 
@@ -73,6 +74,7 @@ public static partial class Actions
         lastGuiError = null;
         settingDraws = 0;
         settingEvent = data;
+        settingRequestId = RequestId;
         settingWindow = new Dialog_ModSettings(mod);
         Find.WindowStack.Add(settingWindow);
     }
@@ -135,7 +137,7 @@ public static partial class Actions
         // Drawn once and closed, so the mod applied and wrote its settings once.
         settingEvent["draws"] = settingDraws;
         settingEvent["open"] = false;
-        Emit("setting", settingEvent);
+        Emit("setting", settingEvent, settingRequestId);
         settingWindow = null;
         settingEvent = null;
     }

@@ -20,8 +20,8 @@ public static partial class Actions
     /// </summary>
     internal static Func<string> SaveLoadRefusal = () => null;
 
-    /// <summary>The state request and the report before the save, until the load reports.</summary>
-    internal static (JsonElement Request, Dictionary<string, object> Before)? PendingLoad;
+    /// <summary>The state request, the report before the save and the request's ID, until the load reports.</summary>
+    internal static (JsonElement Request, Dictionary<string, object> Before, string RequestId)? PendingLoad;
 
     /// <summary>
     /// Pauses, reports the state groups "state" names (a request as the "state" action takes it, optional), saves the
@@ -37,7 +37,7 @@ public static partial class Actions
         var request = Request();
         var state = request.TryGetProperty("state", out var value) ? value.Clone() : default;
         SetSpeed(TimeSpeed.Paused);
-        PendingLoad = (state, StateOf(state));
+        PendingLoad = (state, StateOf(state), RequestId);
         GameDataSaveLoader.SaveGame(SaveLoadName);
         Emit("save_load_requested", new { tick = Find.TickManager.TicksGame });
         GameDataSaveLoader.CheckVersionAndLoadGame(SaveLoadName);
@@ -47,7 +47,8 @@ public static partial class Actions
     {
         if (PendingLoad is not { } pending) return;
         PendingLoad = null;
-        Emit("loaded", new Dictionary<string, object> { ["before"] = pending.Before, ["after"] = StateOf(pending.Request) });
+        Emit("loaded", new Dictionary<string, object> { ["before"] = pending.Before, ["after"] = StateOf(pending.Request) },
+            pending.RequestId);
     }
 }
 
