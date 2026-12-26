@@ -31,19 +31,22 @@ public static partial class Actions
 
     private static IEnumerable<CodeInstruction> HandOverArbiter(IEnumerable<CodeInstruction> instructions)
     {
-        var processStart = AccessTools.Method(typeof(Process), nameof(Process.Start), [typeof(string), typeof(string)]);
+        // Builds of Multiplayer before RIMW-330 pass the path and the arguments on their own.
+        var processStart = AccessTools.Method(typeof(Process), nameof(Process.Start), [typeof(ProcessStartInfo)]);
+        var olderStart = AccessTools.Method(typeof(Process), nameof(Process.Start), [typeof(string), typeof(string)]);
         var replaced = 0;
         foreach (var instruction in instructions)
         {
-            if (instruction.operand is MethodInfo method && method == processStart)
+            if (instruction.operand is MethodInfo method && (method == processStart || method == olderStart))
             {
                 instruction.opcode = OpCodes.Call;
-                instruction.operand = AccessTools.Method(typeof(Actions), nameof(KeepArbiterCommand));
+                instruction.operand = AccessTools.Method(typeof(Actions),
+                    method == processStart ? nameof(KeepArbiterStart) : nameof(KeepArbiterCommand));
                 replaced++;
             }
             yield return instruction;
         }
-        Require(replaced == 1, $"Multiplayer's StartArbiter starts {replaced} processes with a path and arguments, not one");
+        Require(replaced == 1, $"Multiplayer's StartArbiter starts {replaced} processes, not one");
     }
 
     // In place of Process.Start. Multiplayer only keeps the process to kill it when the session ends, and takes null.
@@ -52,6 +55,8 @@ public static partial class Actions
         arbiterCommand = arguments;
         return null;
     }
+
+    private static Process KeepArbiterStart(ProcessStartInfo start) => KeepArbiterCommand(start.FileName, start.Arguments);
 
     /// <summary>
     /// What this game holds, to compare games with: the game's tick, and each map's ID, tile, size, ticks and pawns (ID,
