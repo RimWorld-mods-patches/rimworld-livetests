@@ -30,6 +30,13 @@ internal sealed partial class Peer : IDisposable
     public string RequestPath => Path.Combine(Profile, "request.json");
     public string Profile { get; }
     public int ApiPort { get; }
+
+    /// <summary>
+    /// Whether the run starts its games without windows (--headless): the game then never runs OnGUI. False for
+    /// Multiplayer's arbiter in a run with windows, which gets -headless among its own arguments.
+    /// </summary>
+    public bool Headless { get; init; }
+
     private string BaseUrl => $"http://localhost:{ApiPort}";
 
     public Peer(string role, string runDir, Journal journal, JsonArray evidence)
@@ -123,18 +130,28 @@ internal sealed partial class Peer : IDisposable
         await WaitReadyAsync(gameArgs.Contains("-quicktest"), TimeSpan.FromMinutes(6), ct);
     }
 
+    /// <summary>
+    /// The arguments of every start of this game, a restart's too: the runner's own, then <paramref name="gameArgs"/>, then
+    /// -headless in a headless run, once.
+    /// </summary>
+    internal string[] Arguments(string username, string[] gameArgs) =>
+    [
+        // Current 1.7 builds ignore -logFile and log to stdout, so stdout becomes the log; older builds write here.
+        // -NoFileLog keeps the .NET builds from also rotating and writing the player's own Logs/Player.log.
+        "-savedatafolder=" + Profile, "-logFile", Path.ChangeExtension(LogPath, ".engine.log"), "-NoFileLog",
+        "-username=" + username,
+        .. gameArgs,
+        // RimWorld 1.7's own argument. It ignores Unity's -batchmode and -nographics.
+        .. Headless && !gameArgs.Contains(HeadlessArgument, StringComparer.OrdinalIgnoreCase) ? new[] { HeadlessArgument } : []
+    ];
+
+    internal const string HeadlessArgument = "-headless";
+
     private void Launch(GameInstall game, string runDir, string username, string[] gameArgs,
         IReadOnlyDictionary<string, string> environment, bool append)
     {
         launched = (game, runDir, username, gameArgs);
-        // Current 1.7 builds ignore -logFile and log to stdout, so stdout becomes the log; older builds write here.
-        // -NoFileLog keeps the .NET builds from also rotating and writing the player's own Logs/Player.log.
-        string[] args =
-        [
-            "-savedatafolder=" + Profile, "-logFile", Path.ChangeExtension(LogPath, ".engine.log"), "-NoFileLog",
-            "-username=" + username,
-            .. gameArgs
-        ];
+        var args = Arguments(username, gameArgs);
         File.WriteAllText(Path.Combine(runDir, "steam_appid.txt"), GameInstall.SteamAppId);
         ProcessStartInfo info;
         if (OperatingSystem.IsWindows())
