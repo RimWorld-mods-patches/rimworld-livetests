@@ -602,7 +602,8 @@ table and the dashboard say that the run was headless.
 - **Don't use it for speed.** On a Mac with an M4 it saved about 6 of 44 seconds at Superfast and nothing at normal
   speed, and each game used more than twice the CPU time: a headless game does not wait between frames.
 - **It tests less.** A headless game draws no interface, so whatever a mod does while it draws does not happen, errors
-  included. Its screen has no size, so anything that depends on what the camera shows finds nothing in view.
+  included. Its screen has no size, so anything that depends on what the camera shows finds nothing in view,
+  and a mod that reads the colonist bar's entries hangs the game.
 
 A case that needs a drawn window, such as one that uses `gui`, `setting` with `window: true` or the camera's view, says
 so on its result:
