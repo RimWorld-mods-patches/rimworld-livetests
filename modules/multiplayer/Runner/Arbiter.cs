@@ -98,9 +98,9 @@ internal abstract partial class MultiplayerSuite
 
     /// <summary>
     /// Waits until every game, the arbiter's too, reports the same game: its tick, and each map with its ticks and pawns
-    /// (the test mod's "game report"). A difference that outlasts the timeout fails with the entries that differ. The game
-    /// must be paused, as for <see cref="WaitState"/>, since the reports are taken one after another. Returns each game's
-    /// report by role.
+    /// (the test mod's "game report"). A difference that outlasts the timeout fails with the entries that differ, or with
+    /// the game that had none to report, as while it loads. The game must be paused, as for <see cref="WaitState"/>, since
+    /// the reports are taken one after another. Returns each game's report by role.
     /// </summary>
     protected async Task<JsonObject> WaitSameGame(int timeoutSeconds = 60)
     {
@@ -111,16 +111,16 @@ internal abstract partial class MultiplayerSuite
             var reports = new JsonObject();
             foreach (var peer in Peers) reports[peer.Role] = (await peer.EventAsync("game report", "game_report", ct)).DeepClone();
             var onHost = (JsonObject)reports[host.Role]!;
-            var differences = Acceptance.Differences(onHost, reports[client.Role], host.Role, client.Role);
+            var differences = MultiplayerAcceptance.GameDifferences(onHost, (JsonObject)reports[client.Role]!, host.Role, client.Role);
             if (Arbiter != null)
             {
                 var (own, silence) = await AskArbiterAsync(limit => Arbiter.EventAsync("game report", "game_report", limit), deadline);
                 reports[Arbiter.Role] = own?.DeepClone();
-                differences.AddRange(own == null ? [silence!] : Acceptance.Differences(onHost, own, host.Role, Arbiter.Role));
+                differences.AddRange(own == null ? [silence!] : MultiplayerAcceptance.GameDifferences(onHost, own, host.Role, Arbiter.Role));
             }
             if (differences.Count == 0) return reports;
             if (DateTime.UtcNow >= deadline)
-                throw new CaseFailure("The games differ: " + string.Join("; ", differences.Take(10)), reports);
+                throw new CaseFailure("The games are not the same: " + string.Join("; ", differences.Distinct().Take(10)), reports);
             await Task.Delay(500, ct);
         }
     }

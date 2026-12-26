@@ -84,18 +84,35 @@ internal abstract partial class MultiplayerSuite
     private async Task<(JsonArray Moments, List<string> Problems)> AskThrough(JsonObject state, Func<Task> work, params string[] expected)
     {
         await client.RequestAsync("ask while leaving", "asking_while_leaving", (JsonObject)state.DeepClone(), ct);
-        JsonObject asked;
+        // Also after a failure: a client that went on asking would answer the next cases' snapshots.
+        var asked = await WorkThenAsync(work, () => client.EventAsync("asked while leaving", "asked_while_leaving", ct), ct);
+        var moments = (JsonArray)asked["moments"]!.DeepClone();
+        return (moments, ProblemsOf(moments.Select(m => m!.AsObject()).ToList(), expected));
+    }
+
+    /// <summary>
+    /// Does the work, then <paramref name="finish"/>, also when the work failed. The work's failure is the one reported: when
+    /// finish fails after it too, as it does on a game that closed or hangs, that is only added to it.
+    /// </summary>
+    internal static async Task<T> WorkThenAsync<T>(Func<Task> work, Func<Task<T>> finish, CancellationToken ct)
+    {
         try
         {
             await work();
         }
-        finally
+        catch (Exception first)
         {
-            // Also after a failure: a client that went on asking would answer the next cases' snapshots.
-            asked = await client.EventAsync("asked while leaving", "asked_while_leaving", ct);
+            try
+            {
+                await finish();
+            }
+            catch (Exception second) when (!ct.IsCancellationRequested)
+            {
+                throw new CaseFailure($"{first.Message} (and then: {second.Message})", (first as CaseFailure)?.Evidence);
+            }
+            throw;
         }
-        var moments = (JsonArray)asked["moments"]!.DeepClone();
-        return (moments, ProblemsOf(moments.Select(m => m!.AsObject()).ToList(), expected));
+        return await finish();
     }
 
     // Through RIMAPI, which refuses an action the game's state does not allow.

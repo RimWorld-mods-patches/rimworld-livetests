@@ -67,6 +67,22 @@ public class ArbiterTests
         else Assert.That(problem, Does.StartWith(expected));
     }
 
+    private static JsonObject Report(string json) => JsonNode.Parse(json)!.AsObject();
+
+    private const string Playing = """{"game_tick":500,"maps":[{"id":0,"ticks":480}]}""", NoGame = """{"game_tick":-1,"maps":null}""";
+
+    [TestCase(Playing, Playing, new string[0])]
+    [TestCase(NoGame, NoGame, new[] { "the host had no game to report", "the client had no game to report" })]
+    [TestCase(Playing, NoGame, new[] { "the client had no game to report" })]
+    [TestCase(NoGame, Playing, new[] { "the host had no game to report" })]
+    public void GamesWithoutAReportAreNotTheSame(string onHost, string onClient, string[] expected) =>
+        Assert.That(MultiplayerAcceptance.GameDifferences(Report(onHost), Report(onClient), "host", "client"), Is.EqualTo(expected));
+
+    [Test]
+    public void GamesThatDifferAreNotTheSame() =>
+        Assert.That(MultiplayerAcceptance.GameDifferences(Report(Playing), Report(Playing.Replace("480", "481")), "host", "client"),
+            Has.Count.EqualTo(1).And.Some.Contains("481"));
+
     [Test]
     public void AGameThatWasNotPreparedCannotBeStartedLater()
     {

@@ -473,6 +473,17 @@ internal static class MultiplayerAcceptance
     }
 
     /// <summary>
+    /// The entries in which two game reports differ. A game that is leaving or loading has none, and two of them are not
+    /// equal: then the games without one are named instead.
+    /// </summary>
+    public static List<string> GameDifferences(JsonObject a, JsonObject b, string roleA, string roleB)
+    {
+        var without = new[] { (Report: a, Role: roleA), (Report: b, Role: roleB) }
+            .Where(g => (int?)g.Report["game_tick"] == -1).Select(g => $"the {g.Role} had no game to report").ToList();
+        return without.Count > 0 ? without : Acceptance.Differences(a, b, roleA, roleB);
+    }
+
+    /// <summary>
     /// Why the arbiter's game is not healthy, by its own snapshot and the host's; null when it plays, is caught up and
     /// agrees on the fixture. A long event is named first: one that waits for a window freezes the arbiter, and the
     /// server then holds everyone back.
