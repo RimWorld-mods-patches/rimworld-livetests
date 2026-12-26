@@ -356,9 +356,10 @@ desync again.
 A suite defined with `arbiter: true` also runs Multiplayer's arbiter, a third game without a window. The host asks for it
 as a player's host does (`{"arbiter": true}` in the `host` request, which `Connect` sends), and the snapshot's
 `arbiter_command` holds the arguments Multiplayer would start it with. The runner starts it from those, with a profile,
-RIMAPI port, role (`arbiter`) and log of its own, waits until it plays, and then lets the client join. RimWorld 1.7 ignores
-the `-batchmode -nographics` Multiplayer passes and would open a window, so the runner adds `-headless`. The arbiter is
-stopped with the other games, and its log is checked for errors and added to the report like theirs:
+RIMAPI port, role (`arbiter`) and log of its own, waits until it plays, and then lets the client join. Multiplayer
+builds before RIMW-330 pass `-batchmode -nographics`, which RimWorld 1.7 ignores, and the arbiter would open a window, so
+the runner adds `-headless` for them. The arbiter is stopped with the other games, and its log is checked for errors and
+added to the report like theirs:
 
 ```csharp
 public static readonly SuiteDefinition Definition = Define("my-suite", "With the arbiter", [],
@@ -375,11 +376,11 @@ waits check it too: it must play, be caught up and agree on the fixture, and `Wa
 `Arbiter!.SnapshotAsync(ct)`. An arbiter that does not answer fails the wait at its time limit with `The arbiter stopped
 responding`, and one whose game ended fails it at once.
 
-The test mod lets labelled long events run without waiting for their loading window, but not in the arbiter: it has no
-window to draw, so such an event, a map's generation for example, freezes it in a player's game too. The wait then fails
-with `The arbiter is in the long event "GeneratingMap", its timer at 320 and the host's at 500`. A join point is such an
-event as well (`MpCreatingJoinPoint`), so with an arbiter `save reload`, `WarmJoinAsync` and `ResyncClientAsync` fail
-until Multiplayer no longer freezes there.
+The test mod lets labelled long events run without waiting for their loading window, but leaves the arbiter as it is in a
+player's game. It has no window to draw, so in Multiplayer builds before RIMW-330 such an event, a map's generation for
+example, freezes it. The wait then fails with `The arbiter is in the long event "GeneratingMap", its timer at 320 and the
+host's at 500`. A join point is such an event as well (`MpCreatingJoinPoint`), so with an arbiter `save reload`,
+`WarmJoinAsync` and `ResyncClientAsync` fail on those builds.
 
 `WaitSameGame` works without an arbiter too. It compares each game's `game report`: the tick, and each map's ID, tile,
 size, ticks and pawns, with their name, kind, faction, position and health. The game must be paused, since the reports

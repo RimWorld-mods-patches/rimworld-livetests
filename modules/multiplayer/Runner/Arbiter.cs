@@ -21,7 +21,7 @@ internal abstract partial class MultiplayerSuite
     private static readonly Dictionary<string, string> ArbiterEnvironment = new()
     {
         ["arbiter"] = "started by the runner from Multiplayer's own arguments, with -headless when Multiplayer does not pass it",
-        ["long_events"] = "run without waiting for the loading window; the arbiter waits for it, as in a player's game",
+        ["long_events"] = "run without waiting for the loading window; the arbiter is as in a player's game: it waits before RIMW-330",
     };
 
     protected override IReadOnlyList<Peer> LoggingPeers => Arbiter == null ? Peers : [.. Peers, Arbiter];
