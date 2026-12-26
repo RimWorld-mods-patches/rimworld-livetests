@@ -66,3 +66,11 @@ jobs:
       run: >-
         dotnet build src/TestMod/TestMod.csproj --configuration Release -p:LiveTestsModules=multiplayer
         "-p:MultiplayerAssemblies=$PWD/mp/Multiplayer/1.7/AssembliesCustom"
+
+    # One-game suites run this test mod without Multiplayer. With the variable set, a missing build fails the test.
+    - name: Test that this test mod starts without Multiplayer
+      env:
+        LIVETESTS_TEST_MOD: ${{ github.workspace }}/artifacts/testmod/1.7/Assemblies/LiveTests.dll
+      run: >-
+        dotnet test src/Runner.Tests/Runner.Tests.csproj --configuration Release --filter StartWithoutMultiplayerTests
+        -- RunConfiguration.TreatNoTestsAsError=true

@@ -7,13 +7,14 @@ using MP = Multiplayer.Client.Multiplayer;
 
 namespace LiveTests;
 
-// What Multiplayer reports when the peers desync. Only the client finds a desync: it compares the host's random
-// states with its own, opens the desync window with its own traces, and the server asks the host for the host's
+// What Multiplayer reports when the peers desync. Without an arbiter only the client finds a desync: it compares the
+// host's random states with its own, opens the desync window with its own traces, and the server asks the host for the host's
 // traces, which the window receives a moment later. The test mod keeps both as the window gets them, so a closed
 // window loses nothing.
 public static partial class Actions
 {
-    private static MultiplayerSession desyncSession;
+    // A MultiplayerSession, but no static field may have that type (see RegisterModules).
+    private static object desyncSession;
     private static Desync desync;
 
     private sealed class Desync
@@ -28,6 +29,8 @@ public static partial class Actions
 
     private static void RegisterDesyncs()
     {
+        // The arbiter makes no join request that could ask for traces.
+        if (System.Environment.GetEnvironmentVariable("LIVETEST_DESYNC_TRACES") == "1") TraceDesyncs();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(DesyncOnHost));
         var harmony = new Harmony("rwmt.live-tests.desyncs");
         harmony.Patch(AccessTools.Constructor(typeof(DesyncedWindow), [typeof(string), typeof(SaveableDesyncInfo)]),

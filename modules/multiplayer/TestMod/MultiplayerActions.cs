@@ -23,7 +23,8 @@ public static partial class Actions
     // stays out of the way, and its actions are never called. Its registration is a method of its own, so the runtime
     // only resolves Multiplayer's types once it knows Multiplayer is loaded. No static field may have a Multiplayer type
     // either: RimWorld reads every static field's type at startup. That includes the fields the compiler caches a lambda
-    // in, so module code loops over Multiplayer's objects rather than passing them to a lambda.
+    // in, so module code loops over Multiplayer's objects rather than passing them to a lambda. StartWithoutMultiplayerTests
+    // checks the built test mod for this.
     static partial void RegisterModules()
     {
         if (ModsConfig.IsActive(MultiplayerPackageId)) RegisterMultiplayer();
@@ -85,12 +86,18 @@ public static partial class Actions
         snapshot["last_map_time_comp"] = lastMapTimeComp;
         snapshot["long_event"] = longEvent == null ? null : Traverse.Create(longEvent).Field<string>("eventTextKey").Value ?? "";
         snapshot["desynced"] = MP.session?.desynced ?? false;
-        // Only the client finds a desync; the host's game goes on reporting none.
+        // Only the client finds a desync; the host's game goes on reporting none. With an arbiter the server sends the
+        // arbiter's random states to both, so the host can find one too.
         snapshot["desync"] = DesyncSnapshot();
         snapshot["players"] = PlayingUsernames();
+        // Not one of the players: Multiplayer's own third game, which the host starts when it is hosted with one.
+        snapshot["arbiter_playing"] = MP.session?.ArbiterPlaying ?? false;
+        snapshot["arbiter_command"] = arbiterCommand;
         snapshot["player_id"] = MP.session?.playerId ?? -1;
         snapshot["simulating"] = TickPatch.Simulating;
         snapshot["timer"] = TickPatch.Timer;
+        // What this game tells the server about its speed: the slowest game's frame time sets everyone's pace.
+        snapshot["frame_ms"] = System.Math.Round(TickPatch.avgFrameTime, 1);
         snapshot["last_valid_tick"] = MP.game?.sync.lastValidTick ?? -1;
         // Counts every command this peer has received, so a case can tell that an action sent none.
         snapshot["received_commands"] = MP.session?.receivedCmds ?? -1;
@@ -106,8 +113,7 @@ public static partial class Actions
                 speed = m.AsyncTime().DesiredTimeSpeed.ToString(), paused = m.AsyncTime().Paused,
                 viewers = m.AsyncTime().CurrentPlayerCount,
                 // Persistent sessions (synced dialogs such as a ritual or a trade) that hold this map's time.
-                pausing_sessions = m.MpComp().sessionManager.AllSessions.Concat(MP.WorldComp.sessionManager.AllSessions)
-                    .Where(session => session.IsCurrentlyPausing(m)).Select(session => session.GetType().Name).ToArray() }).ToArray();
+                pausing_sessions = PausingSessions(m) }).ToArray();
         // Forced pauses (a dialog, a joining player) count: the clock is stopped either way.
         snapshot["world_paused"] = !playing ? (bool?)null
             : MP.AsyncWorldTime.ActualRateMultiplier(MP.AsyncWorldTime.DesiredTimeSpeed) == 0f;
@@ -116,17 +122,19 @@ public static partial class Actions
         snapshot["snapshot_tick"] = MP.session?.dataSnapshot?.CachedAtTime ?? -1;
     }
 
-    // Sorted usernames of the session's playing players; a loop, not a lambda over PlayerInfo (see RegisterModules).
+    // Sorted usernames of the session's playing players, without the arbiter; a loop, not a lambda over PlayerInfo (see
+    // RegisterModules).
     private static string[] PlayingUsernames()
     {
         if (MP.session == null) return null;
         var names = new List<string>();
         foreach (var player in MP.session.players)
-            if (player.status == PlayerStatus.Playing) names.Add(player.username);
+            if (player.status == PlayerStatus.Playing && !player.IsArbiter) names.Add(player.username);
         return names.OrderBy(n => n).ToArray();
     }
 
-    private static MultiplayerSession countedSession;
+    // A MultiplayerSession, but no static field may have that type (see RegisterModules).
+    private static object countedSession;
     private static readonly Dictionary<string, int> commandTypes = new();
 
     // Counts each command this peer receives by type, from the first of its session on.
@@ -139,6 +147,15 @@ public static partial class Actions
         }
         var type = packet.type.ToString();
         commandTypes[type] = commandTypes.TryGetValue(type, out var count) ? count + 1 : 1;
+    }
+
+    // The type names of the sessions that pause this map; a loop, not a lambda over Session (see RegisterModules).
+    private static string[] PausingSessions(Map map)
+    {
+        var names = new List<string>();
+        foreach (var session in map.MpComp().sessionManager.AllSessions.Concat(MP.WorldComp.sessionManager.AllSessions))
+            if (session.IsCurrentlyPausing(map)) names.Add(session.GetType().Name);
+        return names.ToArray();
     }
 
     private static void SendSpeed(TimeSpeed speed)
@@ -159,8 +176,9 @@ public static partial class Actions
     /// joining client, which then has to match them; by default it sends none. With {"desync_traces": true} the games
     /// record desync traces, with their stacks; the client's join must ask for them too. With {"multifaction": true} the
     /// game holds several colonies: a joining client is a spectator until it founds or takes one. {"async_time": false}
-    /// runs every map at one speed; by default each has its own. The game pauses when a player joins and on a desync;
-    /// letters never pause it, so a suite that wants a pause sends one.
+    /// runs every map at one speed; by default each has its own. With {"arbiter": true} Multiplayer runs its arbiter; the
+    /// snapshot's arbiter_command then holds the arguments to start it with, which the runner does. The game pauses when a
+    /// player joins and on a desync; letters never pause it, so a suite that wants a pause sends one.
     /// </summary>
     [DebugAction(Category, "Live: host", allowedGameStates = AllowedGameStates.Playing)]
     public static void Host()
@@ -169,6 +187,8 @@ public static partial class Actions
         Require(MP.Client == null, "Already connected; refusing a second host request");
         var isObject = request.ValueKind == System.Text.Json.JsonValueKind.Object;
         var traces = isObject && Flag(request, "desync_traces");
+        var arbiter = isObject && Flag(request, "arbiter");
+        if (arbiter) HookArbiter();
         Require(Find.Maps.Count == 1, "Host requires a loaded one-map test colony");
         var settings = new ServerSettings
         {
@@ -179,7 +199,7 @@ public static partial class Actions
             // a case's clock behind its back.
             desyncTraces = traces, pauseOnJoin = true, pauseOnDesync = true, pauseOnLetter = PauseOnLetter.Never,
             autosaveInterval = 0, autoJoinPoint = AutoJoinPointFlags.Autosave,
-            multifaction = isObject && Flag(request, "multifaction"),
+            multifaction = isObject && Flag(request, "multifaction"), arbiter = arbiter,
             // On unless the request turns it off.
             asyncTime = !(isObject && request.TryGetProperty("async_time", out var wanted) && wanted.ValueKind == System.Text.Json.JsonValueKind.False)
         };
@@ -188,7 +208,7 @@ public static partial class Actions
         Emit("host_requested", new
         {
             port = 30512, sync_configs = settings.syncConfigs, desync_traces = traces, multifaction = settings.multifaction,
-            async_time = settings.asyncTime,
+            async_time = settings.asyncTime, arbiter,
         });
     }
 

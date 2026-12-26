@@ -17,7 +17,7 @@ self-contained file per OS, with the mods under test inside.
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
 | `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, name world object, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
-| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, config sync, session state, save/reload, rejoin and warm join through join points |
+| `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, the arbiter, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
 | `pins.json` | The mods every run loads: Harmony and RIMAPI |
@@ -322,8 +322,9 @@ game for several colonies as a spectator, and these actions of the multiplayer m
   peers once the game is paused. A case pack adds its own values to either part through `ColonyFields`, as
   `SnapshotFields` does for the snapshot, and its suite asks for them with `ColoniesRequest`.
 - `no threats` turns threats off for every colony on one peer. `NoThreats` of a starting game does it for the active
-  colony only, so a suite without threats sends this to both peers before a colony is founded, or the two games
-  generate different maps, and again after every load. `found colony` is refused when the client's game lacks it.
+  colony only, so a suite without threats sends this to every game, the arbiter's too, before a colony is founded, or
+  the games generate different maps, and again after every load. `found colony` is refused when the client's game
+  lacks it.
 - `map speed` runs one `map` at a `speed`: `Paused`, `Normal`, `Fast`, `Superfast` or `Ultrafast`. Without a `map` it is
   the first colony's. It is refused in a game without async time, where Multiplayer ignores a map's own speed.
 
@@ -376,9 +377,45 @@ then starts from a fresh join point, with a new client game and the host's game 
 failed case left in unsaved state. Prefer it to `rejoin`, whose replay of every command since the last join point can
 desync again.
 
+A suite defined with `arbiter: true` also runs Multiplayer's arbiter, a third game without a window. The host asks for it
+as a player's host does (`{"arbiter": true}` in the `host` request, which `Connect` sends), and the snapshot's
+`arbiter_command` holds the arguments Multiplayer would start it with. The runner starts it from those, with a profile,
+RIMAPI port, role (`arbiter`) and log of its own, waits until it plays, and then lets the client join. RimWorld 1.7 ignores
+the `-batchmode -nographics` Multiplayer passes and would open a window, so the runner adds `-headless`. The arbiter is
+stopped with the other games, and its log is checked for errors and added to the report like theirs:
+
+```csharp
+public static readonly SuiteDefinition Definition = Define("my-suite", "With the arbiter", [],
+    (h, c, t) => new MySuite(h, c, t), arbiter: true);
+
+await Connect();                        // the arbiter plays before the client joins
+await RunPairUntil(p => p.All(v => (int?)v["game_tick"] >= start + 2500));   // one in-game hour
+await WaitSameGame();                   // host, client and arbiter: the same tick, maps and pawns
+```
+
+The arbiter is not a player: the snapshot's `players` and the pairs `WaitPair` and `WaitState` return stay the two. The
+waits check it too: it must play, be caught up and agree on the fixture, and `WaitState`, `WaitColoniesAsync` and
+`WaitSameGame` compare its report with the host's. A suite reaches it as `Arbiter`, such as
+`Arbiter!.SnapshotAsync(ct)`. An arbiter that does not answer fails the wait at its time limit with `The arbiter stopped
+responding`, and one whose game ended fails it at once.
+
+The test mod lets labelled long events run without waiting for their loading window, but not in the arbiter: it has no
+window to draw, so such an event, a map's generation for example, freezes it in a player's game too. The wait then fails
+with `The arbiter is in the long event "GeneratingMap", its timer at 320 and the host's at 500`. A join point is such an
+event as well (`MpCreatingJoinPoint`), so with an arbiter `save reload`, `WarmJoinAsync` and `ResyncClientAsync` fail
+until Multiplayer no longer freezes there.
+
+`WaitSameGame` works without an arbiter too. It compares each game's `game report`: the tick, and each map's ID, tile,
+size, ticks and pawns, with their name, kind, faction, position and health. The game must be paused, since the reports
+are taken one after another. `long event`, for testing the harness only, queues a labelled long event on one game.
+
+The server runs the session at the pace of its slowest game, the arbiter included. The snapshot's `frame_ms` is the
+average frame time a game reports to it, so a slow run shows which game holds the others back.
+
 With the multiplayer module a desync fails the case at once, at the first desync, rather than later on a compare it
-causes: `WaitPair`, and everything that waits through it, fails as soon as a game reports one. Only the client finds a
-desync. It compares the host's random states with its own, every 30 timer ticks and while paused too, and the server
+causes: `WaitPair`, and everything that waits through it, fails as soon as a game reports one. Without an arbiter only the
+client finds a desync; with one, the server sends the arbiter's random states to both, and the host can find one too. The
+client compares the host's random states with its own, every 30 timer ticks and while paused too, and the server
 then pauses the game and sends it the host's traces. The snapshot's `desync` reports what the client found: Multiplayer's
 message, the `timer` where the games parted, `last_valid_tick` and `diff_at`, the first trace whose hash differs. A suite
 that overrides `DesyncTraces` to true records traces in both games, with their stacks (Multiplayer's slow tracing mode,
@@ -581,6 +618,10 @@ as a GUI case with its game window covered).
 ```sh
 dotnet test src/Runner.Tests
 ```
+
+`StartWithoutMultiplayerTests` checks a built test mod with the multiplayer module: one-game suites start it without
+Multiplayer, so nothing that RimWorld reads at startup, such as the type of a static field, may be Multiplayer's. The
+test is skipped until `src/TestMod` is built with that module; CI builds it and always runs the test.
 
 ## License
 

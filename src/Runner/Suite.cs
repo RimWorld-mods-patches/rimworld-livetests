@@ -54,6 +54,12 @@ internal sealed record PeerSpec(string Role, string Username, bool StartInGame)
     /// game has its own Config folder, so settings given to one game only are that game's.
     /// </summary>
     public IReadOnlyDictionary<string, string> Configs { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// A game the runner does not start with the others: a case starts it with <see cref="Peer.LaunchLater"/>. It has its
+    /// own profile, port and log like them, and is stopped with them.
+    /// </summary>
+    public bool StartedLater { get; init; }
 }
 
 /// <summary>
@@ -132,6 +138,9 @@ internal sealed record SuiteDefinition(string Name, string Description, ModRequi
     /// <summary>How the game that starts in a colony builds it: by default from the suite's name, with no threats.</summary>
     public StartingGame StartingGame { get; init; } = StartingGame.For(Name);
 
+    /// <summary>Entries for the report's environment table, over the runner's own of the same name.</summary>
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+
     /// <summary>The arguments a game of this suite starts with after its own.</summary>
     public string[] GameArguments(PeerSpec peer) =>
         peer.StartInGame ? ["-quicktest", .. StartingGame.Arguments()] : [];
@@ -146,6 +155,9 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     protected readonly CancellationToken ct = ct;
 
     protected IReadOnlyList<Peer> Peers { get; } = peers;
+
+    /// <summary>The games whose logs belong to the cases: every game, also one that a case starts later.</summary>
+    protected virtual IReadOnlyList<Peer> LoggingPeers => Peers;
 
     public abstract List<CaseResult> Cases { get; }
 
@@ -185,12 +197,12 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         else Console.WriteLine($"{number} {id} {result.Name} ...");
         void End(string outcome) => Console.WriteLine(ConsoleText.Live ? outcome : $"{number} {id} {outcome}");
         RunStatus.Current.CaseStarted(result);
-        var starts = Peers.ToDictionary(p => p.Role, p => LineCount(p.LogPath));
+        var starts = LoggingPeers.ToDictionary(p => p.Role, p => LineCount(p.LogPath));
         // The case's lines end here: what a game logs between cases, or after the last, belongs to none.
         void EndLines()
         {
             running = null;
-            foreach (var peer in Peers) result.LogLines[peer.Role] = (starts[peer.Role], LineCount(peer.LogPath));
+            foreach (var peer in LoggingPeers) result.LogLines[peer.Role] = (starts[peer.Role], LineCount(peer.LogPath));
         }
         running = result;
         if (await Blocked(result, needs))
@@ -239,7 +251,7 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
         var deadline = DateTime.UtcNow + ExpectedErrorWait;
         while (true)
         {
-            var logged = Peers.SelectMany(p => Acceptance.NumberedErrors(ReadLog(p.LogPath), ErrorMarkers)
+            var logged = LoggingPeers.SelectMany(p => Acceptance.NumberedErrors(ReadLog(p.LogPath), ErrorMarkers)
                 .Where(e => e.Index >= starts[p.Role]).Select(e => e.Key)).ToList();
             var missing = result.ExpectedErrors.Where(p => !logged.Any(p.IsMatch)).ToList();
             if (missing.Count == 0) return;
