@@ -194,9 +194,10 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         var dlc = options.SelectDlc(game.Dlc)
             .OrderBy(d => Array.IndexOf(DlcOrder, d.PackageId.Split('.').Last()) is var i && i < 0 ? 99 : i).ToList();
         var definitions = options.SelectSuites(Suites.All);
-        status.Describe(manifest.Name);
+        status.Describe(manifest.Name, options.Headless);
         foreach (var definition in definitions) status.AddSuite(definition.Name, definition.Description);
         var dlcText = dlc.Count == 0 ? "no DLC" : "DLC " + string.Join(", ", dlc.Select(d => d.FolderName));
+        if (options.Headless) dlcText += ", headless";
         Console.WriteLine(definitions.Count == 1
             ? $"{manifest.Name} live tests, suite {definitions[0].Name}: RimWorld {game.Version}, {dlcText}"
             : $"{manifest.Name} live tests, {definitions.Count} suites ({string.Join(", ", definitions.Select(d => d.Name))}): "
@@ -357,7 +358,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
 
         Directory.CreateDirectory(suiteDir);
         var evidence = new JsonArray();
-        var peers = suiteDefinition.Peers.Select(spec => new Peer(spec.Role, suiteDir, journal, evidence)).ToList();
+        var peers = suiteDefinition.Peers.Select(spec => new Peer(spec.Role, suiteDir, journal, evidence) { Headless = options.Headless }).ToList();
         foreach (var peer in peers) status.SetGame(peer.Role, "not started");
         // The .NET builds of 1.7 also write the player's own Player.log, whatever -logFile says.
         for (var i = 0; i < game.PlayerLogs.Count; i++)
@@ -416,6 +417,7 @@ internal sealed class Run(Options options, string workDir, Journal journal)
                     ["long_events"] = "run without waiting for the loading window",
                 },
             };
+            DescribeMode(report.Environment, options.Headless);
             foreach (var (key, value) in suiteDefinition.Environment) report.Environment[key] = value;
             status.SetEnvironment(report.Environment);
 
@@ -463,7 +465,9 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         {
             status.SetPhase("teardown");
             if (options.KeepOpen && !ct.IsCancellationRequested)
-                Console.WriteLine($"Games left running. Close them and run `{Program.Name} cleanup` when done.");
+                Console.WriteLine(options.Headless
+                    ? $"Games left running without windows. Run `{Program.Name} cleanup` to stop them."
+                    : $"Games left running. Close them and run `{Program.Name} cleanup` when done.");
             else
             {
                 Console.WriteLine("Stopping the games and putting your Mods folder back...");
@@ -479,6 +483,12 @@ internal sealed class Run(Options options, string workDir, Journal journal)
         Console.WriteLine("Checking the game logs for errors...");
         report.CollectLogErrors(peers, KnownIssue.LoadEmbedded(), suiteDefinition.ErrorMarkers);
         return new SuiteRun(report, report.Write(peers), peers);
+    }
+
+    /// <summary>Says in a report's environment that the run was headless; a run with windows has no such entry.</summary>
+    internal static void DescribeMode(JsonObject environment, bool headless)
+    {
+        if (headless) environment["headless"] = "yes (--headless): the games had no windows and drew no interface";
     }
 
     /// <summary>

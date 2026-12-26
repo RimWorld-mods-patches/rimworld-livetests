@@ -37,12 +37,13 @@
     display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 650; font-size: 12px;
     letter-spacing: .03em; white-space: nowrap;
   }
+  .badge[hidden] { display: none; }
   .big { font-size: 14px; padding: 4px 14px; }
   .s-PASS { color: var(--pass); background: var(--pass-bg); }
   .s-FAIL, .s-ERROR, .s-SETUP-ERROR, .s-INTERRUPTED { color: var(--fail); background: var(--fail-bg); }
   .s-BLOCKED { color: var(--blocked); background: var(--blocked-bg); }
   .s-RUNNING { color: var(--run); background: var(--run-bg); }
-  .s-NOT-RUN { color: var(--idle); background: var(--idle-bg); }
+  .s-NOT-RUN, .s-HEADLESS { color: var(--idle); background: var(--idle-bg); }
   .elapsed { font-variant-numeric: tabular-nums; color: var(--muted); }
   .phases { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 10px; padding: 0; list-style: none; }
   .phases li {
@@ -130,6 +131,7 @@
   <header>
     <h1 id="title">Live tests</h1>
     <span class="spacer"></span>
+    <span class="badge big s-HEADLESS" id="headless" hidden title="The games run without windows (--headless) and draw no interface">HEADLESS</span>
     <span class="elapsed" id="elapsed"></span>
     <span class="badge big s-RUNNING" id="status">RUNNING</span>
   </header>
@@ -211,6 +213,7 @@
     document.title = (d.result ? d.result.status : "Running") + " · " + (d.name || "Live") + " tests"
       + (d.suites.length === 1 ? " · " + d.suites[0].name : "");
     $("title").textContent = (d.name || "") + " live tests";
+    $("headless").hidden = !d.headless;
     $("elapsed").textContent = dur(d.elapsed_seconds);
     const status = d.result ? d.result.status : "RUNNING";
     $("status").className = "badge big " + cls(status);

@@ -13,6 +13,13 @@ internal sealed class CaseResult(string id, string name)
     public double Seconds { get; set; }
     public JsonNode? Evidence { get; set; }
 
+    /// <summary>
+    /// The case needs a game that draws its interface, such as one that changes a field while a window draws. In a
+    /// headless run it is BLOCKED without being run, and the suite goes on. A later case that uses what this one sets
+    /// up needs the mark too.
+    /// </summary>
+    public bool NeedsWindow { get; init; }
+
     /// <summary>The log errors the case declared it expects (<see cref="SuiteBase.ExpectError"/>).</summary>
     public List<Regex> ExpectedErrors { get; } = [];
 
@@ -273,9 +280,18 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     // The lines a log has so far: its line breaks, as the report splits it.
     private static int LineCount(string path) => ReadLog(path).Count(c => c == '\n');
 
-    /// <summary>Marks the case BLOCKED, without running it, when a DLC it needs is not active in every game.</summary>
+    /// <summary>
+    /// Marks the case BLOCKED, without running it, when it needs a drawn window (<see cref="CaseResult.NeedsWindow"/>) in
+    /// a headless run, or when a DLC it needs is not active in every game.
+    /// </summary>
     protected async Task<bool> Blocked(CaseResult result, Dlc[] needs)
     {
+        if (result.NeedsWindow && Peers.Any(p => p.Headless))
+        {
+            result.Status = "BLOCKED";
+            result.Detail = "needs a drawn window, and the games of a headless run have none. Run it without --headless";
+            return true;
+        }
         if (needs.Length == 0) return false;
         IEnumerable<Dlc>? active = null;
         foreach (var peer in Peers)
@@ -409,6 +425,10 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     /// <summary>An action that waits for the game to draw something: BLOCKED when the game draws nothing.</summary>
     private async Task<JsonObject> WaitDrawn(Peer peer, string action, string phase, JsonObject request)
     {
+        // Never drawn, so not worth the wait. A case marked with NeedsWindow does not get here.
+        if (peer.Headless)
+            throw new CaseBlocked($"'{action}' waits for the {peer.Role} game to draw, and a headless game draws nothing. "
+                + "Run it without --headless");
         try
         {
             return await peer.RequestAsync(action, phase, request, ct);

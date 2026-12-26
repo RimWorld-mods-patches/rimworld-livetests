@@ -206,7 +206,8 @@ OnGUI event, where compat and Multiplayer watch it; inside a tab it can also pre
 call a method. A tab is opened for a named thing on one game, as a player opens it. Multiplayer often watches a
 method the tab calls rather than the tab itself, such as the health tab's overview for medical care; `draw` names
 it. Any call of that method counts, even one drawn for another thing or in another window, so a case must not rely
-on it being the named thing's. Both game windows must be visible, or the case is BLOCKED:
+on it being the named thing's. Both game windows must be visible, or the case is BLOCKED. A headless game draws nothing
+at all, so mark such a case with `NeedsWindow` (see [Headless runs](#headless-runs)):
 
 ```csharp
 await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",
@@ -537,7 +538,7 @@ To update, change `LiveTestsHarnessCommit` and `LiveTestsHarnessVersion`, and co
 
 ```
 <executable> [--suite <name>[,<name>...]|all] [--game <path>] [--dlc all|none|Royalty,...] [--mod <dir>]...
-             [--client-config <mod>=<file>]... [--keep-open] [--port <n>]
+             [--client-config <mod>=<file>]... [--headless] [--keep-open] [--port <n>]
 <executable> cleanup
 ```
 
@@ -587,7 +588,35 @@ run stops those games and then deletes it, as after a runner that was killed whi
 cannot be deleted stays, with a warning, and does not change the result.
 
 Exit codes: 0 pass, 1 failure, 2 setup problem, 3 interrupted, 4 blocked (a case could not run on this machine, such
-as a GUI case with its game window covered).
+as a GUI case with its game window covered). A case BLOCKED before it ran, for a DLC that is not loaded or a window that a
+headless run does not have, does not change the exit code.
+
+### Headless runs
+
+`--headless` starts every game of the run without a window, also one that restarts or that a case starts later. It
+passes RimWorld 1.7's own `-headless`; the game ignores Unity's `-batchmode` and `-nographics`. The report's environment
+table and the dashboard say that the run was headless.
+
+- **Use it** on a computer without a monitor. Games with windows run very slowly there: on a Windows PC with none
+  attached they made 12 to 13 ticks per second instead of about 55, and cases timed out.
+- **Don't use it for speed.** On a Mac with an M4 it saved about 6 of 44 seconds at Superfast and nothing at normal
+  speed, and each game used more than twice the CPU time: a headless game does not wait between frames.
+- **It tests less.** A headless game draws no interface, so whatever a mod does while it draws does not happen, errors
+  included.
+
+A case that needs a drawn window, such as one that uses `gui`, or `setting` with `window: true`, says so on its result:
+
+```csharp
+public override List<CaseResult> Cases { get; } =
+[
+    new("HT01", "Client changes the medical care in the health tab") { NeedsWindow = true },
+    new("HT02", "Client drafts the patient"),
+];
+```
+
+A headless run reports it BLOCKED with that reason, without running it, and goes on with the next case, so the run can
+still pass. A later case that uses what it sets up needs the mark too. An unmarked case that waits for a game to draw is
+BLOCKED at that point and stops the suite, as for a covered window.
 
 ## Developing
 

@@ -28,6 +28,9 @@ internal sealed class Options
                                  <package ID>:<class> for a mod with several Mod classes); repeat for more mods
           --test-mod <dir>       test mod folder (default: the one built into this program)
           --work-dir <dir>       where downloads, state and results go (default: a per-user folder)
+          --headless             start the games without windows: for a computer without a monitor, where games with
+                                 windows run too slowly. Not faster otherwise, and each game uses more than twice the
+                                 CPU time. Cases that need a drawn window are BLOCKED
           --keep-open            leave the games running afterwards; run `{exe} cleanup` when done
           --no-open              do not open the results folder at the end (never opened when output is
                                  redirected; links are only printed)
@@ -55,6 +58,8 @@ internal sealed class Options
     public string? Out { get; private set; }
     public string? PackageId { get; private set; }
     public int? Port { get; private set; }
+    /// <summary>Start every game without a window: --headless.</summary>
+    public bool Headless { get; private set; }
     public bool KeepOpen { get; private set; }
     public bool NoOpen { get; private set; }
     public bool Verbose { get; private set; }
@@ -86,6 +91,7 @@ internal sealed class Options
                 case "--work-dir": o.WorkDir = Value(); break;
                 case "--out": o.Out = Value(); break;
                 case "--port": o.Port = CheckedPort(Value(), "--port"); break;
+                case "--headless": o.Headless = true; break;
                 case "--keep-open": o.KeepOpen = true; break;
                 case "--no-open": o.NoOpen = true; break;
                 case "--verbose": o.Verbose = true; break;
