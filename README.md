@@ -263,6 +263,10 @@ whole world, which the action doesn't target. Two things to know about `check`:
   because that tile has a map already. Without `check` a meeting opens there, but its battle would use the home map;
 - a few incidents have an earliest day, such as day 60 for `ToxicFallout`, which a suite's new colony has not reached.
 
+When both players fire incidents, wait until both games have the first one, its dialog or its letter, before the other
+player fires the next. Each command writes its event on both games, and a request takes the next event of its name, so
+the answer could otherwise be about the other player's incident.
+
 `dialog` reports one game's open dialogs, the topmost first: the type, title and text, and each option with its text, its
 translation keys, whether it is disabled, and why. With `pick` it chooses an option of the topmost one by its key, as a
 click does, so a case reads the same in every language. Several keys can have the same text, such as "Attack": `keys`
@@ -281,9 +285,11 @@ await Until(async () => (onHost = await OpenDialogs(host)).Count == 1
 await PickInDialog(client, "CaravanMeeting_MoveOn");  // closes the dialog on both peers
 ```
 
-The snapshot lists each game's open `windows` by type, the topmost last, and its `letters`, the oldest first, each with
-its `def`, `label` and `target`: a named thing or world object by its name, any other as `<def>#<ID>`, and a place as
-`(32, 0, 83) on map 0` or `tile 1234`:
+The snapshot lists each game's open `windows` by type, the topmost last. These include the panes the game opens itself,
+such as `RimWorld.Planet.WorldInspectPane` once a meeting has jumped to the caravan, so look for the type you mean rather
+than for an empty list. It also lists the game's `letters`, the oldest first, each with its `def`, `label` and `target`:
+a named thing or world object by its name, any other as `<def>#<ID>`, and a place as `(32, 0, 83) on map 0` or
+`tile 1234`:
 
 ```csharp
 await FireIncident(host, "ResourcePodCrash");
@@ -292,8 +298,9 @@ await WaitPair(p => p.All(s => s["letters"]!.AsArray().Any(l => (string?)l!["def
 
 With the multiplayer module the snapshot's `dialogs_button` lists each group on that player's colonist bar, a map or a
 caravan, with what Multiplayer's Dialogs button under it offers: open sessions such as a caravan split. A group without
-options has no button, and a spectator has no groups. `dialogs button` chooses one by its key, which brings back a
-window the player closed. A split, closed and opened again:
+options has no button, and a spectator has no groups. `dialogs_button` is null while the game is not playing, and with a
+Multiplayer that doesn't have the method the harness reads this from. `dialogs button` chooses one by its key, which
+brings back a window the player closed. A split, closed and opened again:
 
 ```csharp
 const string split = "Multiplayer.Client.Persistent.CaravanSplittingProxy";

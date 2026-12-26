@@ -24,8 +24,11 @@ public static partial class Actions
         public string Name => Caravan != null ? WorldObjectName(Caravan) : MapName(Map) ?? "map " + Map?.uniqueID;
     }
 
-    // Private to Multiplayer: what the button lists for a group. Null in a build that has it no more.
-    private static MethodInfo DialogsButtonOptions() => AccessTools.Method(typeof(ColonistBarTimeControl), "GetBlockingWindowOptions");
+    // Private to Multiplayer: what the button lists for a group. Null in a build that has it no more, or in another form:
+    // every snapshot asks for it, and calling a changed method would fail them all.
+    private static MethodInfo DialogsButtonOptions() =>
+        AccessTools.Method(typeof(ColonistBarTimeControl), "GetBlockingWindowOptions", [typeof(ColonistBar.Entry), typeof(ITickable)])
+            is { IsStatic: true } method && method.ReturnType == typeof(List<FloatMenuOption>) ? method : null;
 
     // Each group on this player's colonist bar with what its button offers; without options no button is drawn.
     private static List<BarGroup> BarGroups()
@@ -36,7 +39,8 @@ public static partial class Actions
         if (MP.RealPlayerFaction == MP.WorldComp.spectatorFaction
             || !(bool)AccessTools.PropertyGetter(typeof(ColonistBar), "Visible").Invoke(bar, null)) return groups;
         var offered = DialogsButtonOptions();
-        Require(offered != null, "This Multiplayer has no ColonistBarTimeControl.GetBlockingWindowOptions, which lists what the button offers");
+        Require(offered != null, "This Multiplayer has no ColonistBarTimeControl.GetBlockingWindowOptions(Entry, ITickable), "
+            + "which lists what the button offers");
         var group = -1;
         foreach (var entry in bar.Entries)
         {
