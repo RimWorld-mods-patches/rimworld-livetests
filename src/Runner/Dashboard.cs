@@ -1,12 +1,14 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 
 namespace LiveTests.Runner;
 
 /// <summary>
-/// Serves a live page of the run on this machine only: the page at /, and the run's state at /api/status, which the page
-/// polls. It stops with the runner; the page then keeps the last state it got.
+/// Serves a live page of the run: the page at /, and the run's state at /api/status, which the page polls. It listens on
+/// this machine only, unless the tester chooses an address of this computer that other devices reach, such as its VPN
+/// address. It stops with the runner; the page then keeps the last state it got.
 /// </summary>
 internal sealed class Dashboard : IAsyncDisposable
 {
@@ -36,11 +38,54 @@ internal sealed class Dashboard : IAsyncDisposable
         loop = Task.Run(LoopAsync);
     }
 
-    public static Dashboard Start(int port, RunStatus status)
+    /// <summary>
+    /// As <see cref="Start"/>, but null, with a warning that names the address, when <paramref name="address"/> is not on
+    /// this computer now, for example because the VPN is off: the run goes on without the dashboard.
+    /// </summary>
+    public static Dashboard? TryStart(int port, IPAddress? address, RunStatus status, TextWriter warnings)
     {
-        // Loopback only. Windows' HTTP service lets a user without administrator rights take localhost only; .NET's own
-        // listener elsewhere binds localhost to ::1 alone, which a client that resolves localhost to 127.0.0.1 misses.
-        var host = OperatingSystem.IsWindows() ? "localhost" : "127.0.0.1";
+        if (address != null && !IsOnThisComputer(address)) return Missing(address, warnings);
+        try
+        {
+            return Start(port, status, address);
+        }
+        // The address can go away between the check and the start.
+        catch (SetupException) when (address != null && !IsOnThisComputer(address))
+        {
+            return Missing(address, warnings);
+        }
+    }
+
+    private static Dashboard? Missing(IPAddress address, TextWriter warnings)
+    {
+        warnings.WriteLine($"Warning: this computer does not have the address {address} now, so the run goes on without the "
+            + "dashboard. If it is a VPN address, is the VPN connected?");
+        return null;
+    }
+
+    // Any free port: this asks for the address alone, whatever uses the dashboard's port. Only a missing address counts;
+    // any other trouble is for Start to meet and report.
+    private static bool IsOnThisComputer(IPAddress address)
+    {
+        using var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            socket.Bind(new IPEndPoint(address, 0));
+            return true;
+        }
+        catch (SocketException e)
+        {
+            return e.SocketErrorCode != SocketError.AddressNotAvailable;
+        }
+    }
+
+    /// <param name="address">The address to listen on, and no other; null for this machine only.</param>
+    public static Dashboard Start(int port, RunStatus status, IPAddress? address = null)
+    {
+        // By default loopback only. Windows' HTTP service lets a user without administrator rights take localhost only;
+        // .NET's own listener elsewhere binds localhost to ::1 alone, which a client that resolves localhost to
+        // 127.0.0.1 misses.
+        var host = address?.ToString() ?? (OperatingSystem.IsWindows() ? "localhost" : "127.0.0.1");
         var url = $"http://{host}:{port}/";
         var listener = new HttpListener();
         listener.Prefixes.Add(url);
@@ -51,10 +96,23 @@ internal sealed class Dashboard : IAsyncDisposable
         catch (HttpListenerException e)
         {
             listener.Close();
-            throw new SetupException($"Could not serve the dashboard on port {port}: {e.Message}. Choose another --port.");
+            throw new SetupException(address == null
+                ? $"Could not serve the dashboard on port {port}: {e.Message.TrimEnd('.')}. Choose another --port."
+                : $"Could not serve the dashboard at {url}: {e.Message.TrimEnd('.')}. "
+                    + (OperatingSystem.IsWindows() && e.ErrorCode == AccessDenied
+                        ? AllowAddress(url, $@"{Environment.UserDomainName}\{Environment.UserName}")
+                        : "Choose another --port."));
         }
         return new Dashboard(listener, status, host, url);
     }
+
+    // Windows' ERROR_ACCESS_DENIED: the address is not allowed for this user; another port would not be either.
+    private const int AccessDenied = 5;
+
+    // Names the user, as cmd and PowerShell write the variable for it differently, and an administrator's window may be
+    // another user's.
+    internal static string AllowAddress(string url, string user) =>
+        $"Allow the address once, in a window opened as administrator: netsh http add urlacl url={url} user=\"{user}\"";
 
     private async Task LoopAsync()
     {
@@ -79,7 +137,7 @@ internal sealed class Dashboard : IAsyncDisposable
         var response = context.Response;
         try
         {
-            // A site that points a name of its own at 127.0.0.1 sends that name: only the name served here is answered.
+            // A site that points a name of its own at this address sends that name: only the host served here is answered.
             if (request.Url?.Host != host)
                 Send(response, request, 403, "text/plain; charset=utf-8", "Forbidden"u8.ToArray());
             else if (request.HttpMethod is not ("GET" or "HEAD"))

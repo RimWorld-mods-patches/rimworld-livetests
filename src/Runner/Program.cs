@@ -94,12 +94,8 @@ public static class Program
                 Console.WriteLine("Clean.");
                 return ExitCodes.Pass;
             }
-            if (options.DashboardPort(Environment.GetEnvironmentVariable(Options.PortVariable)) is { } port)
-            {
-                dashboard = Dashboard.Start(port, status);
-                // A link only: the runner opens no browser tab. A person clicks it; an agent decides whether to show it.
-                Console.WriteLine($"Dashboard: {dashboard.Url}");
-            }
+            dashboard = StartDashboard(options, Environment.GetEnvironmentVariable(Options.PortVariable),
+                Environment.GetEnvironmentVariable(Options.HostVariable), status, Console.Out);
             return await new Run(options, workDir, journal).ExecuteAsync(cts.Token);
         }
         catch (SetupException e)
@@ -123,6 +119,22 @@ public static class Program
             Console.SetOut(stdout);
             Console.SetError(stderr);
         }
+    }
+
+    /// <summary>
+    /// The run's dashboard, with its link printed. Null when no port asks for one, or when the chosen address is not on
+    /// this computer now, which prints a warning; the run goes on without it.
+    /// </summary>
+    internal static Dashboard? StartDashboard(Options options, string? portVariable, string? hostVariable, RunStatus status,
+        TextWriter output)
+    {
+        if (options.DashboardPort(portVariable) is not { } port)
+            return options.Host == null ? null
+                : throw new SetupException($"--dashboard-host needs --port or the {Options.PortVariable} environment variable.");
+        var dashboard = Dashboard.TryStart(port, options.DashboardHost(hostVariable), status, output);
+        // A link only: the runner opens no browser tab. A person clicks it; an agent decides whether to show it.
+        if (dashboard != null) output.WriteLine($"Dashboard: {dashboard.Url}");
+        return dashboard;
     }
 
     /// <summary>The folder of a mod from the manifest: the --mod folder for this repo's own mods, or the pinned download.</summary>
