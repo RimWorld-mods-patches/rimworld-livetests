@@ -406,24 +406,67 @@ internal abstract class SuiteBase(IReadOnlyList<Peer> peers, CancellationToken c
     /// <summary>A gui request on one game, which waits for the game to draw it.</summary>
     protected Task<JsonObject> GuiRequest(Peer peer, JsonObject request) => WaitDrawn(peer, "gui", "gui_set", request);
 
-    /// <summary>An action that waits for the game to draw something: BLOCKED when the game draws nothing.</summary>
-    private async Task<JsonObject> WaitDrawn(Peer peer, string action, string phase, JsonObject request)
+    /// <summary>
+    /// An action that waits for the game to draw something: BLOCKED when the game draws nothing until the timeout.
+    /// <paramref name="status"/> then tells what the request waits for: an action that answers with a "gui_status"
+    /// event as "gui status" does. A case pack's own one can also drop the request, so that the next can start.
+    /// </summary>
+    protected async Task<JsonObject> WaitDrawn(Peer peer, string action, string phase, JsonObject request,
+        int timeoutSeconds = 15, string status = "gui status")
     {
         try
         {
-            return await peer.RequestAsync(action, phase, request, ct);
+            return await peer.RequestAsync(action, phase, request, ct, timeoutSeconds);
         }
-        catch (TimeoutException)
+        catch (TimeoutException e)
         {
-            var status = await peer.EventAsync("gui status", "gui_status", ct);
-            if ((string?)status["error"] is { } error)
+            JsonObject report;
+            try
+            {
+                report = await peer.EventAsync(status, "gui_status", ct);
+            }
+            catch (Exception again) when (again is TimeoutException or InvalidOperationException)
+            {
+                // The game may hang or be gone: the request's own failure comes first.
+                throw new CaseFailure($"{peer.Role} did not make the change: {e.Message}; then '{status}' failed: {again.Message}");
+            }
+            if ((string?)report["error"] is { } error)
                 throw new CaseFailure($"{peer.Role} did not make the change: {error}");
-            // RimWorld 1.7's engine runs no OnGUI for a covered or hidden game window.
-            if ((int?)status["events"] == 0)
-                throw new CaseBlocked($"the {peer.Role} game ran no OnGUI: its window was covered or minimized, "
-                    + "and RimWorld 1.7 draws no UI for a window that is not shown. Keep both game windows visible");
-            throw new CaseFailure($"{peer.Role} did not make the change: {status.ToJsonString()}");
+            // RimWorld 1.7's engine runs no OnGUI for a window that is not shown. No events prove that only while the
+            // request waits to be drawn: one that never started counts none either.
+            if ((int?)report["events"] == 0 && (bool?)report["waiting"] == true)
+                throw new CaseBlocked($"the {peer.Role} game drew nothing: 0 OnGUI events in {timeoutSeconds} s while "
+                    + $"'{action}' waited. RimWorld 1.7 draws no UI for a window that is not shown. Keep both game windows "
+                    + "visible, the session unlocked and the display on, and run the suite again");
+            throw new CaseFailure($"{peer.Role} did not make the change: {e.Message}; {report.ToJsonString()}");
         }
+    }
+
+    /// <summary>
+    /// Runs a case's work, then its cleanup, also after the work failed. Unlike in a <c>finally</c>, a cleanup that fails
+    /// too does not replace the work's own outcome and evidence; it is only printed.
+    /// </summary>
+    protected static async Task<T> WithCleanup<T>(Func<Task<T>> work, Func<Task> cleanup)
+    {
+        T result;
+        try
+        {
+            result = await work();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            try
+            {
+                await cleanup();
+            }
+            catch (Exception again) when (again is not OperationCanceledException)
+            {
+                Console.WriteLine("The cleanup after a failure failed too: " + again.Message);
+            }
+            throw;
+        }
+        await cleanup();
+        return result;
     }
 
     protected static int I(JsonObject value, string key) => (int)value[key]!;
