@@ -206,7 +206,10 @@ OnGUI event, where compat and Multiplayer watch it; inside a tab it can also pre
 call a method. A tab is opened for a named thing on one game, as a player opens it. Multiplayer often watches a
 method the tab calls rather than the tab itself, such as the health tab's overview for medical care; `draw` names
 it. Any call of that method counts, even one drawn for another thing or in another window, so a case must not rely
-on it being the named thing's. Both game windows must be visible, or the case is BLOCKED:
+on it being the named thing's. A game draws nothing while its window is covered or minimized, the session is locked or
+the display is off. The case is then BLOCKED, and its message names the game. A case pack's own action that waits to be
+drawn gets the same from `WaitDrawn`. A case that must put something back afterwards does so with `WithCleanup`, which
+keeps the case's own outcome when the cleanup fails too, as it does while nothing is drawn:
 
 ```csharp
 await GuiTab(client, "cook", "RimWorld.ITab_Pawn_Health",

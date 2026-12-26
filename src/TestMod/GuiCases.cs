@@ -93,11 +93,15 @@ public static partial class Actions
 
     /// <summary>
     /// Whether OnGUI ran since the last gui request or settings window, and why the request failed, if it did. On RimWorld 1.7's engine a
-    /// covered or hidden game window gets no OnGUI, so a request waits until the window is shown.
+    /// covered or hidden game window gets no OnGUI, so a request waits until the window is shown: "waiting" while one does.
     /// </summary>
     [DebugAction(Category, "Live: gui status", allowedGameStates = AllowedGameStates.Invalid)]
     public static void GuiStatus() =>
-        Emit("gui_status", new { queued = GuiRequests.Count, pending = pendingChange?.Target, events = guiEvents, error = lastGuiError });
+        Emit("gui_status", new
+        {
+            queued = GuiRequests.Count, pending = pendingChange?.Target, events = guiEvents, error = lastGuiError,
+            waiting = GuiRequests.Count > 0 || pendingChange != null || settingWindow != null,
+        });
 
     // The named thing or world object and the tab type a tab request opens.
     private static (string Name, ISelectable Target, Type Tab) TabOf(JsonElement request)
