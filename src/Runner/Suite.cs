@@ -14,9 +14,9 @@ internal sealed class CaseResult(string id, string name)
     public JsonNode? Evidence { get; set; }
 
     /// <summary>
-    /// The case needs a game that draws its interface, such as one that changes a field while a window draws. In a
-    /// headless run it is BLOCKED without being run, and the suite goes on. A later case that uses what this one sets
-    /// up needs the mark too.
+    /// The case needs a game that draws its interface, such as one that changes a field while a window draws or that
+    /// depends on what the camera shows. In a headless run it is BLOCKED without being run, and the suite goes on. A
+    /// later case that uses what this one sets up needs the mark too.
     /// </summary>
     public bool NeedsWindow { get; init; }
 
