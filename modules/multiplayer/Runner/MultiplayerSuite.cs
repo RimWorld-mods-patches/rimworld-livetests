@@ -244,6 +244,21 @@ internal abstract partial class MultiplayerSuite(Peer hostPeer, Peer clientPeer,
     }
 
     /// <summary>
+    /// Waits until both games have the order that <paramref name="sent"/>, the answer of <see cref="SuiteBase.SendCaravan"/>
+    /// or <see cref="SuiteBase.SendCaravanToTile"/>, gave: the caravan is on its way there, or has arrived already.
+    /// </summary>
+    protected Task<JsonObject[]> WaitCaravanSentAsync(JsonObject sent) =>
+        WaitPair(p => p.All(v => MultiplayerAcceptance.CaravanSent(v, sent)));
+
+    /// <summary>
+    /// Runs the game until the caravan of <paramref name="sent"/> has arrived in both games, then pauses. An arrival counts
+    /// even when the caravan is gone after it, as after an attack; the snapshot's <c>caravans</c> say where it arrived and
+    /// with which arrival action.
+    /// </summary>
+    protected Task<JsonObject[]> RunUntilArrivedAsync(JsonObject sent, int timeoutSeconds = 300, string? speed = "Ultrafast") =>
+        RunPairUntil(p => p.All(v => MultiplayerAcceptance.CaravanArrived(v, sent)), timeoutSeconds, speed);
+
+    /// <summary>
     /// Waits until both peers are playing, caught up, not desynced and agree on the fixture, and the condition holds.
     /// A desync fails at once: see <see cref="DesyncFailureAsync"/>. So does a map whose clock stopped, when the wait
     /// expects the game to run and passes a <paramref name="clock"/>: see <see cref="ClockWatch"/>.
@@ -447,6 +462,15 @@ internal static class MultiplayerAcceptance
     public static bool Paused(JsonObject snapshot) =>
         (bool?)snapshot["world_paused"] == true && snapshot["maps"] is JsonArray maps
         && maps.All(m => (bool?)m?["paused"] == true);
+
+    /// <summary>Whether a game's caravan has the order it was sent with: it travels there, or has arrived since.</summary>
+    public static bool CaravanSent(JsonObject snapshot, JsonObject sent) => CaravanArrived(snapshot, sent)
+        || snapshot["caravans"]?[(string)sent["caravan"]!] is { } caravan && (bool?)caravan["moving"] == true
+        && (int?)caravan["destination"] == (int?)sent["tile"] && caravan["arrival_action"] == null == (sent["picked"] == null);
+
+    /// <summary>Whether a game's caravan has arrived since it was sent, whether or not it still exists.</summary>
+    public static bool CaravanArrived(JsonObject snapshot, JsonObject sent) =>
+        (int?)snapshot["caravans"]?[(string)sent["caravan"]!]?["arrivals"] > (int?)sent["arrivals"];
 
     public static bool FixturesEqual(JsonObject a, JsonObject b, IEnumerable<string> keys) =>
         keys.All(k => JsonNode.DeepEquals(a[k], b[k]));

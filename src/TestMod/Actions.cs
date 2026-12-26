@@ -38,6 +38,7 @@ public static partial class Actions
 
     internal static void Register()
     {
+        CountCaravanArrivals();
         RegisterModules();
         RegisterCasePack();
     }
@@ -70,6 +71,7 @@ public static partial class Actions
             ["view"] = ViewKind(),
             ["dlc"] = ActiveDlc(),
             ["selected"] = Selected(),
+            ["caravans"] = CaravanOrders(),
         };
         foreach (var add in SnapshotFields) add(snapshot);
         Emit("snapshot", snapshot);

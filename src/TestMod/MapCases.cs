@@ -69,7 +69,7 @@ public static partial class Actions
     {
         var neighbours = new List<PlanetTile>();
         Find.WorldGrid.GetTileNeighbors(home, neighbours);
-        var tile = FreeTile.Pick(neighbours.Select(t => (t.tileId, NotFree(t))), home.tileId, out var refusal);
+        var tile = FreeTile.Pick(neighbours.Select(t => (t.tileId, NotFree(t))), $"the home tile {home.tileId}", out var refusal);
         Require(tile >= 0, refusal);
         return neighbours.First(t => t.tileId == tile);
     }

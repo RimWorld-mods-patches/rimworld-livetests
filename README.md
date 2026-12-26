@@ -16,7 +16,7 @@ self-contained file per OS, with the mods under test inside.
 | Path | What it is |
 |---|---|
 | `src/Runner` | The runner: finds the game, stages mods, starts the games, runs a suite, writes the report |
-| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, name world object, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
+| `src/TestMod` | The test mod's generic actions: snapshot, time control, spawn, name, new map, caravan, send caravan, name world object, view, select, right click, press, invoke, designate, inspect, state, GUI changes (gizmos, windows, inspect tabs), mod settings, save and load |
 | `modules/multiplayer` | Two games running [Multiplayer](https://github.com/rwmt/Multiplayer): hosting, joining, several colonies, the arbiter, config sync, session state, save/reload, rejoin and warm join through join points |
 | `build/LiveTests.proj` | Builds a repo's runner and test mod, and its downloads (`Bundle`) |
 | `wrapper/livetests-wrapper.targets` | The wrapper a repo checks in |
@@ -236,6 +236,29 @@ await WaitPair();  // name the site once the command has run
 await client.RequestAsync("name world object", "world_object_named",
     new JsonObject { ["name"] = "site", ["def"] = "MyMod_Site", ["at"] = "caravan" }, ct);
 await WaitState(new JsonObject { ["world_objects"] = new JsonArray("caravan", "site") });  // equal on both peers
+```
+
+`send caravan` orders a named caravan to travel, from one game's interface as a player's right click on the world does, so
+Multiplayer has to turn the order into a command. The caravan goes to a `tile` by its ID, to a free `neighbour` (the tile
+next to it with the lowest ID that it can reach and that no world object is on), or `to` a named world object. There
+`pick` chooses an arrival action from the object's menu by its label key, as for `right click`; without it the caravan only
+goes to the object's tile. Dev mode's instant options are left out. The action fails with the reason when there is no path
+(the game itself would pick the nearest tile, or do nothing), when the caravan is another colony's, and when the option is
+not offered, with the options there are. Some options ask first, such as an attack on a neutral settlement: the event's
+`opened` then names the dialog, and the caravan leaves once it is confirmed.
+
+The snapshot's `caravans` report each named caravan's tile, whether it is `moving`, its `destination` and
+`arrival_action`, and count its `arrivals`, with where and with which action the last one was. The count stays when the
+caravan is gone, as after an attack, and survives a join point. With the multiplayer module, `WaitCaravanSentAsync` waits
+until both games have the order, and `RunUntilArrivedAsync` runs them until the caravan has arrived in both:
+
+```csharp
+await client.RequestAsync("name world object", "world_object_named",
+    new JsonObject { ["name"] = "base", ["def"] = "Settlement" }, ct);         // the settlement the case added last
+var sent = await SendCaravan(client, "caravan", "base", "AttackSettlement");   // SendCaravanToTile for a tile
+await WaitCaravanSentAsync(sent);
+await WaitState(new JsonObject { ["world_objects"] = new JsonArray("caravan") });  // the same order on both peers
+await RunUntilArrivedAsync(sent);                                              // the caravan has attacked, on both peers
 ```
 
 `right click` builds the right-click menu of a game's selected pawns at a named thing, with vanilla's options and
