@@ -15,6 +15,7 @@ public sealed class LiveTestMod : Mod
         Actions.Register();
         LongEventDisplayPatch.Apply();
         ActionScanPatch.Apply();
+        RequestIdPatch.Apply();
         StartingGameSetup.Apply();
         Log.Message("[LIVE] registered");
     }
@@ -51,8 +52,19 @@ public static partial class Actions
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private static void Emit(string phase, object data) =>
-        Log.Message("[LIVE] " + JsonSerializer.Serialize(new { phase, peer = Environment.GetEnvironmentVariable("LIVETEST_ROLE"), data }));
+    /// <summary>
+    /// Writes an event to this game's log. It names the request it answers (see <see cref="RequestId"/>), as a request
+    /// only takes the event that names it. An action that reports later, such as once a window was drawn, keeps the
+    /// RequestId it ran with and gives it as <paramref name="request"/>.
+    /// </summary>
+    private static void Emit(string phase, object data, string request = null)
+    {
+        request ??= RequestId;
+        var peer = Environment.GetEnvironmentVariable("LIVETEST_ROLE");
+        Log.Message("[LIVE] " + (request == null
+            ? JsonSerializer.Serialize(new { phase, peer, data })
+            : JsonSerializer.Serialize(new { phase, peer, request, data })));
+    }
 
     internal static void EmitStartingGame(object world) => Emit("starting_game", world);
 

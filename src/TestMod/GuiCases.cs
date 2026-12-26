@@ -19,7 +19,7 @@ public static partial class Actions
 {
     private static readonly Harmony GuiHarmony = new("rwmt.live-tests.gui");
     private static readonly HashSet<MethodBase> GuiPatched = new();
-    private static readonly Queue<JsonElement> GuiRequests = new();
+    private static readonly Queue<(JsonElement Request, string Id)> GuiRequests = new();
     private static bool guiHooked;
     private static int guiEvents;
     private static GuiChange pendingChange;
@@ -30,7 +30,7 @@ public static partial class Actions
     private sealed class GuiChange
     {
         public object Drawn, Owner;
-        public string Path, Target;
+        public string Path, Target, RequestId;
         public JsonElement Value;
         public int FramesLeft = GuiFrames;
         // A method the drawn thing calls while it draws, such as the health tab's overview: any call of it counts.
@@ -76,7 +76,7 @@ public static partial class Actions
         HookGui();
         guiEvents = 0;
         lastGuiError = null;
-        GuiRequests.Enqueue(request);
+        GuiRequests.Enqueue((request, RequestId));
     }
 
     private static void HookGui()
@@ -116,7 +116,11 @@ public static partial class Actions
         try
         {
             DrainSettingWindow();
-            if (GuiRequests.Count > 0) StartGui(GuiRequests.Dequeue());
+            if (GuiRequests.Count > 0)
+            {
+                var (request, id) = GuiRequests.Dequeue();
+                StartGui(request, id);
+            }
             if (pendingChange != null && --pendingChange.FramesLeft <= 0)
             {
                 var target = pendingChange.Target;
@@ -137,13 +141,13 @@ public static partial class Actions
         Log.Error("[LIVE] gui request failed: " + e.Message);
     }
 
-    private static void StartGui(JsonElement request)
+    private static void StartGui(JsonElement request, string requestId)
     {
         Require(Event.current != null, "Not in an OnGUI event");
         var change = new GuiChange
         {
             Path = Str(request, "field"), Value = request.TryGetProperty("value", out var value) ? value : default,
-            ButtonKey = Str(request, "button"),
+            ButtonKey = Str(request, "button"), RequestId = requestId,
         };
         var tab = Str(request, "target") == "tab";
         Require(change.Path != null || tab && (change.ButtonKey != null || Str(request, "invoke") != null),
@@ -252,17 +256,17 @@ public static partial class Actions
                 var label = change.ButtonKey.Translate().ToString();
                 Require(change.Pressed, $"{change.Target} drew no button labelled \"{label}\"; its buttons are: "
                     + string.Join(", ", change.Buttons.Distinct().Select(b => $"\"{b}\"")));
-                Emit("gui_set", new { target = change.Target, button = change.PressedLabel });
+                Emit("gui_set", new { target = change.Target, button = change.PressedLabel }, change.RequestId);
             }
             else if (change.Invoke != null)
             {
                 change.Invoke.Invoke(change.Invoke.IsStatic ? null : change.Drawn, change.InvokeArgs);
-                Emit("gui_set", new { target = change.Target, invoked = $"{change.Invoke.DeclaringType?.Name}.{change.Invoke.Name}" });
+                Emit("gui_set", new { target = change.Target, invoked = $"{change.Invoke.DeclaringType?.Name}.{change.Invoke.Name}" }, change.RequestId);
             }
             else
             {
                 var before = SetPath(change.Owner, change.Path.Split('.'), 0, change.Value, out var after);
-                Emit("gui_set", new { target = change.Target, field = change.Path, before = Show(before), after = Show(after) });
+                Emit("gui_set", new { target = change.Target, field = change.Path, before = Show(before), after = Show(after) }, change.RequestId);
             }
         }
         catch (Exception e)
